@@ -1,0 +1,51 @@
+{
+  "verified_at_utc": "2026-11-03T22:53:47.703648+00:00",
+  "status": "host_installed_public_dns_pending",
+  "source_revision": "ea9a3e6d4dad6167c07c70375caf1523673b92cb",
+  "accounts_source_revision": "b95321b74e3f5598ff4f4a772fdda52ebeee4431",
+  "workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/41732166985",
+  "archive_sha256": "0e78aec2b2319991ddbf4ff98b85d7d826a1342af8e8b38f9d1286d98b3ddfb4",
+  "aws_region": "us-east-2",
+  "stack": "silicon-organizations-production",
+  "instance": "i-009f2243b3b086b68",
+  "public_ip": "77.112.139.194",
+  "termination_protection": true,
+  "services_active": [
+    "organizations-api",
+    "organizations-web",
+    "organizations-caddy",
+    "postgresql",
+    "organizations-backup.timer"
+  ],
+  "checks": {
+    "archive_sha256_and_host_ldd": "passed",
+    "api_readiness": "passed",
+    "loopback_landing_http": 200,
+    "auth_redirect": "accounts.teamofsilicons.com/authorize",
+    "migrations_applied": 5,
+    "accounts_event_cursor_committed": true,
+    "accounts_event_inbox_rows": 0,
+    "outbox_rows": 0,
+    "ting_types_registered": 12,
+    "recent_worker_warnings": 0,
+    "recent_worker_errors": 0,
+    "backup_timer_enabled": true,
+    "backup_s3_key": "backups/20261103T225259Z.dump",
+    "backup_restored_to_separate_database": true,
+    "restored_migrations": 5,
+    "restored_organizations": 0
+  },
+  "ssm_commands": {
+    "install": "d366c5a2-a3e2-4cfa-9f88-fa20dcc2554b",
+    "service_checks": "297db844-0fcc-4df9-8ddf-59fdb61256ab",
+    "accounts_and_backup": "cbdc515d-6371-48ca-9aa5-91eeaa680282",
+    "backup_restore": "cb214f28-d9ae-4b84-a521-b53d72b68b9a"
+  },
+  "not_verified": [
+    "public DNS and HTTPS",
+    "authenticated end-to-end sign-in and work-account selection",
+    "real invitation and recipient delivery",
+    "policy revocation",
+    "Ting recipient enrollment and delivery"
+  ]
+}
