@@ -671,7 +671,7 @@ function Landing({ reason }: { reason: string | null }) {
               <ActionLink href="/auth/start?return_to=%2F%3Fcreate%3D1">Create your organization <ArrowRight size={16} aria-hidden="true" /></ActionLink>
               <Link href="/docs">Explore the docs <ArrowRight size={16} aria-hidden="true" /></Link>
             </div>
-            <p className="org-public-note">Sign in with your Silicon account to get started.</p>
+            <p className="org-public-note">Sign in with your personal account to get started.</p>
           </div>
           <div className="org-public-preview" aria-label="Illustration of an organization workspace">
             <div className="org-preview-top"><span>YOUR WORKSPACE</span><span>EXAMPLE</span></div>
