@@ -1,0 +1,19 @@
+{
+  "workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/41725524038",
+  "organizations_commit": "7a428b2fa56638421c850d44ac3f4ea36f8b5ca4",
+  "accounts_commit": "b95321b74e3f5598ff4f4a772fdda52ebeee4431",
+  "targets": [
+    "linux-x86_64",
+    "linux-arm64",
+    "macos-x86_64",
+    "macos-arm64",
+    "windows-x86_64"
+  ],
+  "checks": [
+    "native offline discovery",
+    "archive checksums and verification receipts",
+    "clean source revisions",
+    "bundled logo upload guidance"
+  ],
+  "passed": true
+}
