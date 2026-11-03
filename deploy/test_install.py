@@ -52,7 +52,7 @@ class InstallTest(unittest.TestCase):
             self.assertIn(('systemctl', 'restart', 'organizations-caddy'), commands)
 
 
-    def test_readiness_failure_restores_previous_code_if_schema_unchanged(self):
+    def test_readiness_failure_never_automatically_restores_previous_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             revision = 'b' * 40
@@ -71,37 +71,40 @@ class InstallTest(unittest.TestCase):
                 value = str(value)
                 return root / value.lstrip('/') if not value.startswith(str(root)) and value.startswith(('/etc/', '/opt/', '/var/', '/usr/', '/run/')) else Path(value)
             args = ['install.py', '--archive', str(archive), '--sha256', digest, '--revision', revision, '--secret', 'arn:test', '--bucket', 'orgs-bucket']
-            with patch.object(installer, 'P', side_effect=fake_path), patch.object(installer, 'run'), patch.object(installer, 'sql', side_effect=['1', '1', 't', 'old-schema', 't', 'old-schema']), patch.object(installer, 'wait_ready', side_effect=RuntimeError('failed')), patch.object(installer.os, 'geteuid', return_value=0), patch.object(installer.pwd, 'getpwnam'), patch.object(installer.subprocess, 'check_output', return_value=json.dumps({'SecretString': json.dumps(value)}).encode()), patch.object(sys, 'argv', args):
-                with self.assertRaisesRegex(RuntimeError, 'failed'):
-                    installer.main()
-            self.assertEqual((root / 'opt/organizations/current').resolve(), old.resolve())
-
-    def test_readiness_failure_stops_after_schema_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            revision = 'b' * 40
-            archive = root / 'release.tar.gz'
-            with tarfile.open(archive, 'w:gz') as tar:
-                data = json.dumps({'revision': revision}).encode()
-                info = tarfile.TarInfo('build.json')
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            value = {'ORGANIZATIONS_APP_SECRET': 'secret', 'ORGANIZATIONS_DATABASE_URL': 'postgresql://organizations:password@127.0.0.1:5432/organizations', 'ORGANIZATIONS_SESSION_KEY': base64.urlsafe_b64encode(bytes(32)).decode().rstrip('=')}
-            old = root / 'opt/organizations/releases/old'
-            old.mkdir(parents=True)
-            (root / 'opt/organizations/current').symlink_to(old)
-            def fake_path(value):
-                value = str(value)
-                return root / value.lstrip('/') if not value.startswith(str(root)) and value.startswith(('/etc/', '/opt/', '/var/', '/usr/', '/run/')) else Path(value)
-            args = ['install.py', '--archive', str(archive), '--sha256', digest, '--revision', revision, '--secret', 'arn:test', '--bucket', 'orgs-bucket']
-            with patch.object(installer, 'P', side_effect=fake_path), patch.object(installer, 'run'), patch.object(installer, 'sql', side_effect=['1', '1', 't', 'old-schema', 't', 'new-schema']) as mocked_sql, patch.object(installer, 'wait_ready', side_effect=RuntimeError('failed')), patch.object(installer.os, 'geteuid', return_value=0), patch.object(installer.pwd, 'getpwnam'), patch.object(installer.subprocess, 'check_output', return_value=json.dumps({'SecretString': json.dumps(value)}).encode()), patch.object(sys, 'argv', args):
+            with patch.object(installer, 'P', side_effect=fake_path), patch.object(installer, 'run'), patch.object(installer, 'sql', return_value='1'), patch.object(installer, 'wait_ready', side_effect=RuntimeError('failed')), patch.object(installer.os, 'geteuid', return_value=0), patch.object(installer.pwd, 'getpwnam'), patch.object(installer.subprocess, 'check_output', return_value=json.dumps({'SecretString': json.dumps(value)}).encode()), patch.object(sys, 'argv', args):
                 with self.assertRaisesRegex(RuntimeError, 'failed'):
                     installer.main()
             self.assertEqual((root / 'opt/organizations/current').resolve(), (root / 'opt/organizations/releases' / revision).resolve())
-            schema_calls = [call for call in mocked_sql.call_args_list if '_sqlx_migrations' in call.args[0]]
-            self.assertEqual(len(schema_calls), 4)
-            self.assertTrue(all(call.kwargs.get('database') == 'organizations' for call in schema_calls))
+
+    def test_setup_failure_after_switch_stops_services(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            revision = 'b' * 40
+            archive = root / 'release.tar.gz'
+            with tarfile.open(archive, 'w:gz') as tar:
+                data = json.dumps({'revision': revision}).encode()
+                info = tarfile.TarInfo('build.json')
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            value = {'ORGANIZATIONS_APP_SECRET': 'secret', 'ORGANIZATIONS_DATABASE_URL': 'postgresql://organizations:password@127.0.0.1:5432/organizations', 'ORGANIZATIONS_SESSION_KEY': base64.urlsafe_b64encode(bytes(32)).decode().rstrip('=')}
+            old = root / 'opt/organizations/releases/old'
+            old.mkdir(parents=True)
+            (root / 'opt/organizations/current').symlink_to(old)
+            def fake_path(value):
+                value = str(value)
+                return root / value.lstrip('/') if not value.startswith(str(root)) and value.startswith(('/etc/', '/opt/', '/var/', '/usr/', '/run/')) else Path(value)
+            args = ['install.py', '--archive', str(archive), '--sha256', digest, '--revision', revision, '--secret', 'arn:test', '--bucket', 'orgs-bucket']
+            commands = []
+            def fake_run(*cmd, **kwargs):
+                commands.append(cmd)
+                if cmd == ('systemctl', 'daemon-reload'):
+                    raise RuntimeError('setup failed')
+            with patch.object(installer, 'P', side_effect=fake_path), patch.object(installer, 'run', side_effect=fake_run), patch.object(installer, 'sql', return_value='1'), patch.object(installer, 'wait_ready'), patch.object(installer.os, 'geteuid', return_value=0), patch.object(installer.pwd, 'getpwnam'), patch.object(installer.subprocess, 'check_output', return_value=json.dumps({'SecretString': json.dumps(value)}).encode()), patch.object(sys, 'argv', args):
+                with self.assertRaisesRegex(RuntimeError, 'setup failed'):
+                    installer.main()
+            self.assertEqual((root / 'opt/organizations/current').resolve(), (root / 'opt/organizations/releases' / revision).resolve())
+            self.assertIn(('systemctl', 'stop', 'organizations-api', 'organizations-web', 'organizations-caddy'), commands)
 
     def test_concurrent_installer_fails_before_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:

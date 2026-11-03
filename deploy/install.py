@@ -19,7 +19,8 @@ from urllib.request import urlopen
 P = Path
 
 def run(*cmd, **kwargs):
-    return subprocess.run(cmd, check=True, **kwargs)
+    kwargs.setdefault('check', True)
+    return subprocess.run(cmd, **kwargs)
 
 def write(path, data, mode=0o644):
     path = P(path)
@@ -124,14 +125,22 @@ def install(args):
     run('aws', 's3', 'cp', str(backups / (stamp + '.dump')), 's3://' + args.bucket + '/backups/predeploy-' + stamp + '.dump', '--region', args.region, '--only-show-errors')
     current = P('/opt/organizations/current')
     previous = current.resolve() if current.is_symlink() else None
-    migration_table = sql("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL", database='organizations')
-    before_schema = sql("SELECT COALESCE(string_agg(version::text || ':' || success::text, ',' ORDER BY version), '') FROM _sqlx_migrations", database='organizations') if migration_table == 't' else ''
     if previous:
         write('/opt/organizations/previous-release', str(previous) + '\n', 0o600)
     next_link = P('/opt/organizations/current.next')
     next_link.unlink(missing_ok=True)
     next_link.symlink_to(release)
     os.replace(next_link, current)
+    try:
+        activate(args)
+    except Exception:
+        # Compatibility depends on data as well as schema. Never start old code
+        # automatically or overwrite newer data after a failed deployment.
+        run('systemctl', 'stop', 'organizations-api', 'organizations-web', 'organizations-caddy', check=False)
+        print('Deployment failed; services stopped. Assess schema, data, and the pre-deploy backup before recovery.')
+        raise
+
+def activate(args):
     for name, user, command in (('api', 'organizations', '/opt/organizations/current/bin/organizations-api'), ('web', 'organizations-web', '/opt/organizations/current/node/bin/node /opt/organizations/current/web/server.js')):
         state = 'StateDirectory=organizations-web/sessions\nStateDirectoryMode=0700\nReadWritePaths=/var/lib/organizations-web\n' if name == 'web' else ''
         write('/etc/systemd/system/organizations-' + name + '.service', f'''[Unit]\nDescription=Silicon Organizations {name}\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nUser={user}\nGroup={user}\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/{name}.env\nExecStart={command}\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=45\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n{state}[Install]\nWantedBy=multi-user.target\n''')
@@ -146,25 +155,11 @@ def install(args):
     run('systemctl', 'daemon-reload')
     run('systemctl', 'enable', '--now', 'organizations-backup.timer')
     run('systemctl', 'enable', 'organizations-api', 'organizations-web', 'organizations-caddy')
-    try:
-        run('systemctl', 'restart', 'organizations-api')
-        wait_ready('http://127.0.0.1:8660/readyz')
-        run('systemctl', 'restart', 'organizations-web')
-        wait_ready('http://127.0.0.1:8661/')
-        run('systemctl', 'restart', 'organizations-caddy')
-    except Exception:
-        # Never restore a database over newer data or run old code after a schema change.
-        run('systemctl', 'stop', 'organizations-api', 'organizations-web', 'organizations-caddy')
-        table = sql("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL", database='organizations')
-        after_schema = sql("SELECT COALESCE(string_agg(version::text || ':' || success::text, ',' ORDER BY version), '') FROM _sqlx_migrations", database='organizations') if table == 't' else ''
-        if previous and before_schema == after_schema:
-            next_link.symlink_to(previous)
-            os.replace(next_link, current)
-            run('systemctl', 'start', 'organizations-api', 'organizations-web', 'organizations-caddy')
-            print('Readiness failed; previous code restored with unchanged schema.')
-        else:
-            print('Readiness failed; services stopped. Inspect schema and the pre-deploy backup before recovery.')
-        raise
+    run('systemctl', 'restart', 'organizations-api')
+    wait_ready('http://127.0.0.1:8660/readyz')
+    run('systemctl', 'restart', 'organizations-web')
+    wait_ready('http://127.0.0.1:8661/')
+    run('systemctl', 'restart', 'organizations-caddy')
     print('Organizations services installed; verify public HTTPS and end-to-end flows.')
 
 if __name__ == '__main__':
