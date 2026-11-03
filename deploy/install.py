@@ -121,7 +121,7 @@ def install(args):
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     with (backups / (stamp + '.dump')).open('wb') as file:
         run('runuser', '-u', 'postgres', '--', 'pg_dump', '-Fc', 'organizations', stdout=file)
-    run('aws', 's3', 'cp', str(backups / (stamp + '.dump')), 's3://' + args.bucket + '/backups/predeploy-' + stamp + '.dump', '--only-show-errors')
+    run('aws', 's3', 'cp', str(backups / (stamp + '.dump')), 's3://' + args.bucket + '/backups/predeploy-' + stamp + '.dump', '--region', args.region, '--only-show-errors')
     current = P('/opt/organizations/current')
     previous = current.resolve() if current.is_symlink() else None
     migration_table = sql("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL", database='organizations')
