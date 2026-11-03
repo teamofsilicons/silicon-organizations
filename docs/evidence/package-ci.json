@@ -1,0 +1,47 @@
+{
+  "run_url": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/41685755101",
+  "source_commit": "1195e5bbc13acbb6b38d54cd3a1474e2f7227b77",
+  "verified_targets": [
+    {
+      "target": "linux-aarch64",
+      "archive": "silicon-organizations-0.1.0-linux-aarch64.tar.gz",
+      "sha256": "f929ac4ee7f007e71b8e2d5ed16e0cbd9b3ee0971be767189d516197368e9804",
+      "native_verified": true,
+      "source_dirty": false,
+      "commands_verified": 5
+    },
+    {
+      "target": "linux-x86_64",
+      "archive": "silicon-organizations-0.1.0-linux-x86_64.tar.gz",
+      "sha256": "87a028da0ccc47becbd0c59bf4e6b4886b2f12ac48e17869d103d7da25f12aaa",
+      "native_verified": true,
+      "source_dirty": false,
+      "commands_verified": 5
+    },
+    {
+      "target": "macos-aarch64",
+      "archive": "silicon-organizations-0.1.0-macos-aarch64.tar.gz",
+      "sha256": "9fd23cc2badab3d1d923206cd009ebffeeaf0962affa3c159adfc7bc0a147835",
+      "native_verified": true,
+      "source_dirty": false,
+      "commands_verified": 5
+    },
+    {
+      "target": "macos-x86_64",
+      "archive": "silicon-organizations-0.1.0-macos-x86_64.tar.gz",
+      "sha256": "72763d1c2fa79f71631c98d5b30daafd2557f718e6cd056be2a1c320c25ac5f1",
+      "native_verified": true,
+      "source_dirty": false,
+      "commands_verified": 5
+    },
+    {
+      "target": "windows-x86_64",
+      "archive": "silicon-organizations-0.1.0-windows-x86_64.tar.gz",
+      "sha256": "af5d20825bad01c8df57088329d29d5137dc19b87ef1091c43dd28b69a5f84d7",
+      "native_verified": true,
+      "source_dirty": false,
+      "commands_verified": 5
+    }
+  ],
+  "checked_at": "2026-11-03T17:44:22.552076+00:00"
+}
