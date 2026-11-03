@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-11-03T17:23:25Z",
+  "environment": "isolated localhost Accounts8649 / Organizations8660 / messaging8652",
+  "organization": "qasil-b447d772",
+  "interface": "public Accounts API and official Organizations CLI/Rust client; no internal bridge calls, SQL or service credentials",
+  "checks": [
+    "Personal Silicon self-creation requires explicit Carbon custody acceptance before sign-in",
+    "Official Organizations CLI creates an org from a personal Silicon and a distinct linked org-custodied owner",
+    "Personal-to-linked-work SLT signs the owner into Organizations; personal identity cannot administer directly",
+    "Org Silicon link request grants nothing until current personal custodian accepts; linked-target SLT then signs in correctly",
+    "Personal Silicon may also approve its own link; several work identities retain one personal main",
+    "Org member views and logs do not reveal the linked personal Silicon identities"
+  ],
+  "passed": 6
+}

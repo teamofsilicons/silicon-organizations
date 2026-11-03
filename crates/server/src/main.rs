@@ -1,0 +1,451 @@
+use aes_gcm::{
+    Aes256Gcm, KeyInit,
+    aead::{Aead, rand_core::RngCore},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use silicon_accounts_client::AccountsClient;
+use silicon_organizations_core::*;
+use sqlx::{PgPool, Row};
+use std::{collections::BTreeMap, sync::Arc};
+mod api;
+mod worker;
+#[derive(Clone)]
+pub struct App {
+    pub db: PgPool,
+    pub accounts: AccountsClient,
+    pub config: Arc<Config>,
+    pub http: reqwest::Client,
+    pub cipher: Arc<Aes256Gcm>,
+    pub catalog_ready: Arc<std::sync::atomic::AtomicBool>,
+}
+pub struct Config {
+    pub accounts_url: String,
+    pub app_secret: String,
+    pub public_url: String,
+    pub apps_url: String,
+    pub ting_url: String,
+    pub ting_app_id: String,
+    pub delivery: String,
+    pub environment: String,
+}
+impl App {
+    pub fn app(&self) -> silicon_accounts_client::AppClient<'_> {
+        self.accounts.as_app(APP_ID, &self.config.app_secret)
+    }
+    pub fn seal(&self, value: &Value) -> ApiResult<String> {
+        let mut nonce = [0u8; 12];
+        aes_gcm::aead::OsRng.fill_bytes(&mut nonce);
+        let clear = serde_json::to_vec(value).map_err(internal)?;
+        let encrypted = self
+            .cipher
+            .encrypt((&nonce).into(), clear.as_ref())
+            .map_err(|_| internal("Could not seal operation response"))?;
+        let mut bytes = nonce.to_vec();
+        bytes.extend(encrypted);
+        Ok(URL_SAFE_NO_PAD.encode(bytes))
+    }
+    pub fn unseal(&self, value: &str) -> ApiResult<Value> {
+        let bytes = URL_SAFE_NO_PAD.decode(value).map_err(internal)?;
+        if bytes.len() < 13 {
+            return Err(internal("Invalid sealed response"));
+        }
+        let clear = self
+            .cipher
+            .decrypt((&bytes[..12]).into(), &bytes[12..])
+            .map_err(|_| internal("Could not open operation response"))?;
+        serde_json::from_slice(&clear).map_err(internal)
+    }
+}
+#[derive(Debug)]
+pub struct ApiError(pub DomainError);
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            Json(json!({"error":self.0})),
+        )
+            .into_response()
+    }
+}
+impl From<DomainError> for ApiError {
+    fn from(e: DomainError) -> Self {
+        Self(e)
+    }
+}
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        if e.as_database_error()
+            .is_some_and(|e| e.is_unique_violation())
+        {
+            return DomainError::conflict("An operation or identifier already exists. Refresh and retry the original request.").into();
+        }
+        tracing::error!(error=%e,"database operation failed");
+        internal(
+            "The Organizations database could not finish this operation. Retry with the same idempotency key.",
+        )
+    }
+}
+impl From<silicon_accounts_client::Error> for ApiError {
+    fn from(e: silicon_accounts_client::Error) -> Self {
+        if let silicon_accounts_client::Error::Api(error) = &e {
+            return Self(DomainError::new(
+                error.status,
+                &error.code,
+                &error.message,
+                error.hint.clone().unwrap_or_else(|| {
+                    "Retry the original operation with the same idempotency key.".into()
+                }),
+            ));
+        }
+        if let silicon_accounts_client::Error::OAuth(error) = &e {
+            return Self(DomainError::new(
+                error.status,
+                &error.error,
+                error
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| "Accounts refused the token grant.".into()),
+                "Sign in again if this grant is expired or revoked.",
+            ));
+        }
+        let status = e.status().unwrap_or(503);
+        Self(DomainError::new(
+            status,
+            "accounts_request_failed",
+            e.to_string(),
+            "Retry the original operation with the same idempotency key; check Accounts sign-in and authorization.",
+        ))
+    }
+}
+impl From<reqwest::Error> for ApiError {
+    fn from(_: reqwest::Error) -> Self {
+        Self(DomainError::new(
+            503,
+            "dependency_unavailable",
+            "A connected service did not answer.",
+            "Retry with the same idempotency key.",
+        ))
+    }
+}
+pub type ApiResult<T> = std::result::Result<T, ApiError>;
+pub fn internal(e: impl std::fmt::Display) -> ApiError {
+    ApiError(DomainError::new(
+        500,
+        "internal_error",
+        e.to_string(),
+        "Retry with the same idempotency key. If it persists, use the report command.",
+    ))
+}
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+pub fn field<'a>(v: &'a Value, k: &str) -> ApiResult<&'a str> {
+    v[k].as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DomainError::invalid(format!("“{k}” is required.")).into())
+}
+pub fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("authorization")?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::to_owned)
+}
+pub fn key(headers: &HeaderMap) -> ApiResult<String> {
+    let k = headers
+        .get("Idempotency-Key")
+        .and_then(|x| x.to_str().ok())
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+        .ok_or_else(|| {
+            DomainError::invalid("Supply an Idempotency-Key of 1–200 characters for this mutation.")
+        })?;
+    Ok(k.into())
+}
+pub struct Actor {
+    pub account: Account,
+    pub token: String,
+}
+pub async fn actor(app: &App, headers: &HeaderMap) -> ApiResult<Actor> {
+    let token=bearer(headers).ok_or_else(||DomainError::new(401,"authentication_required","Sign in to Silicon Organizations first.","Obtain a single-use token for silicon-organizations and exchange it using login --slt."))?;
+    let v = app.app().organization_actor(&token).await?;
+    let account = parse_account(&v)?;
+    let enroll_app = app.clone();
+    let enroll_uuid = account.uuid.clone();
+    let enroll_token = token.clone();
+    tokio::spawn(async move {
+        if let Err(e) = worker::enroll(&enroll_app, &enroll_uuid, &enroll_token).await {
+            tracing::debug!(error=%e.0.code,"Ting enrollment will retry on the next signed-in request");
+        }
+    });
+    Ok(Actor { account, token })
+}
+pub fn parse_account(v: &Value) -> ApiResult<Account> {
+    let x = v.get("account").unwrap_or(v);
+    let mut a: Account = serde_json::from_value(x.clone()).map_err(internal)?;
+    if a.org_id.is_none() {
+        a.org_id = x
+            .pointer("/org/org_id")
+            .or_else(|| x.pointer("/organization/org_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+    }
+    Ok(a)
+}
+pub struct Operation {
+    pub id: String,
+    pub response: Option<Value>,
+}
+pub async fn operation(
+    app: &App,
+    actor: &str,
+    key: &str,
+    path: &str,
+    body: &Value,
+) -> ApiResult<Operation> {
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&json!({"path":path,"body":body})).map_err(internal)?)
+    );
+    sqlx::query("INSERT INTO operations(actor,key,request_hash,operation_id,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(actor,key) DO NOTHING").bind(actor).bind(key).bind(&hash).bind(uuid::Uuid::new_v4().to_string()).bind(now()).execute(&app.db).await?;
+    let row=sqlx::query("SELECT request_hash,operation_id,response_cipher,status FROM operations WHERE actor=$1 AND key=$2").bind(actor).bind(key).fetch_one(&app.db).await?;
+    if row.get::<String, _>("request_hash") != hash {
+        return Err(DomainError::conflict("This idempotency key was already used for different input. Retry the original request or choose a new key for a new action.").into());
+    }
+    let result: Option<String> = row.get("response_cipher");
+    Ok(Operation {
+        id: row.get("operation_id"),
+        response: result.map(|s| app.unseal(&s)).transpose()?,
+    })
+}
+pub async fn finish(
+    app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    op: &str,
+    response: &Value,
+) -> ApiResult<()> {
+    sqlx::query("UPDATE operations SET status='done',response_cipher=$2 WHERE operation_id=$1")
+        .bind(op)
+        .bind(app.seal(response)?)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+pub async fn prepared_load(app: &App, operation: &str, step: &str) -> ApiResult<Option<Value>> {
+    let saved: Option<String> = sqlx::query_scalar(
+        "SELECT request_cipher FROM operation_steps WHERE operation_id=$1 AND step=$2",
+    )
+    .bind(operation)
+    .bind(step)
+    .fetch_optional(&app.db)
+    .await?;
+    saved.map(|v| app.unseal(&v)).transpose()
+}
+pub async fn prepared(app: &App, operation: &str, step: &str, body: &Value) -> ApiResult<Value> {
+    sqlx::query("INSERT INTO operation_steps(operation_id,step,request_cipher) VALUES($1,$2,$3) ON CONFLICT(operation_id,step) DO NOTHING").bind(operation).bind(step).bind(app.seal(body)?).execute(&app.db).await?;
+    let mut value = prepared_load(app, operation, step)
+        .await?
+        .ok_or_else(|| internal("Prepared operation not found."))?;
+    // Current credentials may refresh without changing the account or logical request.
+    if let Some(token) = body.get("actor_token") {
+        value["actor_token"] = token.clone();
+    }
+    Ok(value)
+}
+pub async fn load(app: &App, org: &str) -> ApiResult<Organization> {
+    let v: Option<Value> = sqlx::query_scalar("SELECT state FROM organizations WHERE org_id=$1")
+        .bind(org)
+        .fetch_optional(&app.db)
+        .await?;
+    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
+        .map_err(internal)
+}
+pub async fn locked(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: &str,
+) -> ApiResult<Organization> {
+    let v: Option<Value> =
+        sqlx::query_scalar("SELECT state FROM organizations WHERE org_id=$1 FOR UPDATE")
+            .bind(org)
+            .fetch_optional(&mut **tx)
+            .await?;
+    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
+        .map_err(internal)
+}
+pub async fn save_org(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: &Organization,
+) -> ApiResult<()> {
+    sqlx::query("UPDATE organizations SET state=$2,updated_at=$3 WHERE org_id=$1")
+        .bind(&org.org_id)
+        .bind(serde_json::to_value(org).map_err(internal)?)
+        .bind(now())
+        .execute(&mut **tx)
+        .await?;
+    for invite in org.invites.values() {
+        sqlx::query("INSERT INTO invitations(id,org_id,target,status,expires_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET status=$4,expires_at=$5").bind(&invite.id).bind(&org.org_id).bind(&invite.target).bind(&invite.status).bind(invite.expires_at).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+pub async fn enqueue(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: Option<&str>,
+    kind: &str,
+    key: &str,
+    payload: Value,
+) -> ApiResult<()> {
+    sqlx::query("INSERT INTO outbox(org_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_key) DO NOTHING").bind(org).bind(kind).bind(key).bind(payload).bind(now()).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn effects(
+    app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: &Organization,
+    out: &Outcome,
+    op: &str,
+) -> ApiResult<()> {
+    for (i, e) in out.events.iter().enumerate() {
+        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,team,app,data,hidden_from) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(event_key) DO NOTHING").bind(&org.org_id).bind(format!("{op}:event:{i}")).bind(now()).bind(&e.kind).bind(&e.actor).bind(&e.member).bind(&e.team).bind(&e.app).bind(&e.data).bind(&e.hidden_from).execute(&mut **tx).await?;
+    }
+    for (i, n) in out.notifications.iter().enumerate() {
+        enqueue(
+            tx,
+            Some(&org.org_id),
+            "notification",
+            &format!("{op}:notification:{i}"),
+            json!({"kind":n.kind,"recipient":n.recipient,"data":n.data,"org_name":org.name}),
+        )
+        .await?;
+    }
+    for uuid in &out.closed_accounts {
+        enqueue(
+            tx,
+            Some(&org.org_id),
+            "close",
+            &format!("{op}:close:{uuid}"),
+            json!({"uuid":uuid}),
+        )
+        .await?;
+    }
+    if out.policies_changed {
+        for m in org.members.values().filter(|m| m.removed_at.is_none()) {
+            let mut policy =
+                serde_json::to_value(org.effective_access(&m.account.uuid)?).map_err(internal)?;
+            policy["version"] = (org.version + 2).into();
+            enqueue(
+                tx,
+                Some(&org.org_id),
+                "policy",
+                &format!("{op}:policy:{}", m.account.uuid),
+                json!({"uuid":m.account.uuid,"policy":policy}),
+            )
+            .await?;
+        }
+    }
+    let _ = app;
+    Ok(())
+}
+async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
+    sqlx::query("SELECT 1").execute(&app.db).await?;
+    Ok(Json(
+        json!({"ready":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}),
+    ))
+}
+async fn meta(State(app): State<App>) -> Json<Value> {
+    Json(
+        json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"telemetry":false}),
+    )
+}
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("ORGANIZATIONS_LOG").unwrap_or_else(|_| "info".into()))
+        .init();
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+    let environment = env("ORGANIZATIONS_ENVIRONMENT", "development");
+    let secret = env("ORGANIZATIONS_SESSION_KEY", "");
+    if secret.len() < 32 {
+        return Err(anyhow::anyhow!(
+            "ORGANIZATIONS_SESSION_KEY must contain at least 32 random characters."
+        ));
+    }
+    let app_secret = env("ORGANIZATIONS_APP_SECRET", "");
+    if app_secret.is_empty() {
+        return Err(anyhow::anyhow!(
+            "ORGANIZATIONS_APP_SECRET must be the official Accounts app credential."
+        ));
+    }
+    let config = Config {
+        accounts_url: env(
+            "ORGANIZATIONS_ACCOUNTS_URL",
+            "https://accounts.teamofsilicons.com",
+        ),
+        app_secret,
+        public_url: env("ORGANIZATIONS_PUBLIC_URL", "http://localhost:8661"),
+        apps_url: env("ORGANIZATIONS_APPS_URL", "https://apps.teamofsilicons.com"),
+        ting_url: env(
+            "ORGANIZATIONS_TING_URL",
+            "https://backend.ting.teamofsilicons.com",
+        ),
+        ting_app_id: env("ORGANIZATIONS_TING_APP_ID", "ting"),
+        delivery: env("ORGANIZATIONS_DELIVERY", "live"),
+        environment,
+    };
+    if config.environment == "production"
+        && (!config.public_url.starts_with("https://")
+            || !config.accounts_url.starts_with("https://")
+            || config.delivery != "live")
+    {
+        return Err(anyhow::anyhow!(
+            "Production requires HTTPS URLs and live delivery."
+        ));
+    }
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(15)
+        .connect(&env(
+            "ORGANIZATIONS_DATABASE_URL",
+            "postgres://postgres@127.0.0.1:5548/organizations",
+        ))
+        .await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let state = App {
+        db,
+        accounts: AccountsClient::new(&config.accounts_url)?,
+        config: Arc::new(config),
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()?,
+        catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        cipher: Arc::new(
+            Aes256Gcm::new_from_slice(&Sha256::digest(secret))
+                .map_err(|_| anyhow::anyhow!("Invalid key"))?,
+        ),
+    };
+    let worker_state = state.clone();
+    tokio::spawn(async move { worker::run(worker_state).await });
+    let router = Router::new()
+        .route("/healthz", get(health))
+        .route("/readyz", get(health))
+        .route("/v1/meta", get(meta))
+        .merge(api::routes())
+        .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
+        .with_state(state);
+    let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
+    tracing::info!(%bind,"Organizations API ready");
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

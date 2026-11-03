@@ -5,3 +5,4 @@ node_modules/
 .screens/
 *.tsbuildinfo
 lib/generated/
+next-env.d.ts

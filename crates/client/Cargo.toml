@@ -1,0 +1,14 @@
+[package]
+name = "silicon-organizations-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Stateless Rust interface to Silicon Organizations: orgs, memberships, teams, governance, app access and logs"
+[dependencies]
+silicon-organizations-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+url = "2"

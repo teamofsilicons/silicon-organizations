@@ -1,0 +1,80 @@
+{
+  "org_id": "qa-api-a48158aa",
+  "checks": [
+    {
+      "check": "case-insensitive organization creation is idempotent",
+      "passed": true
+    },
+    {
+      "check": "created org ID is unavailable",
+      "passed": true
+    },
+    {
+      "check": "work accounts cannot create organizations",
+      "passed": true
+    },
+    {
+      "check": "last-owner leave and step-down rejected",
+      "passed": true
+    },
+    {
+      "check": "org Silicons sign in independently with their own STKs",
+      "passed": true
+    },
+    {
+      "check": "team admin cannot grant apps or elevate org administration",
+      "passed": true
+    },
+    {
+      "check": "team admin can tighten its team policy",
+      "passed": true
+    },
+    {
+      "check": "Silicons accept ownership offers from their own identities",
+      "passed": true
+    },
+    {
+      "check": "target cannot see pending owner vote",
+      "passed": true
+    },
+    {
+      "check": "target cannot see pending vote in logs",
+      "passed": true
+    },
+    {
+      "check": "two of three eligible votes do not remove owner",
+      "passed": true
+    },
+    {
+      "check": "three of three votes remove ownership but preserve requested membership",
+      "passed": true
+    },
+    {
+      "check": "team exclusion defeats org grant at Accounts SLT issuance",
+      "passed": true
+    },
+    {
+      "check": "unlisted app denied by org allowlist",
+      "passed": true
+    },
+    {
+      "check": "Organizations remains allowed under restrictive policy",
+      "passed": true
+    },
+    {
+      "check": "removed work account's existing app token rejected",
+      "passed": true
+    },
+    {
+      "check": "removed work Silicon cannot sign in with old STK",
+      "passed": true
+    },
+    {
+      "check": "installed CLI login, status, org/member/team/owner/vote/log reads",
+      "passed": true
+    }
+  ],
+  "scope": "Real local Accounts and Organizations APIs/CLI; separate from browser evidence",
+  "environment": "Isolated local PostgreSQL, Accounts, Organizations and CLI; synthetic identities only",
+  "date": "2026-11-03"
+}

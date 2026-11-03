@@ -1,0 +1,15 @@
+[package]
+name = "silicon-organizations-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Silicon Organizations domain rules for membership, governance, teams and app access"
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+
+url = "2"

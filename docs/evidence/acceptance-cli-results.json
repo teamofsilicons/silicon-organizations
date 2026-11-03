@@ -1,0 +1,91 @@
+{
+  "org_id": "qa-api-a48158aa",
+  "checks": [
+    {
+      "check": "CLI organization update persists",
+      "passed": true
+    },
+    {
+      "check": "CLI idempotent team creation has one result",
+      "passed": true
+    },
+    {
+      "check": "CLI team administration accepts scoped membership operations",
+      "passed": true
+    },
+    {
+      "check": "CLI team admin escalation rejected with an error",
+      "passed": true
+    },
+    {
+      "check": "CLI team/member/org policies persist with exclusions",
+      "passed": true
+    },
+    {
+      "check": "CLI owner disables admin team creation",
+      "passed": true
+    },
+    {
+      "check": "CLI admin-team grants derived org admin",
+      "passed": true
+    },
+    {
+      "check": "CLI removing admin-team status removes derived admin",
+      "passed": true
+    },
+    {
+      "check": "CLI invite create/show/resend/cancel",
+      "passed": true
+    },
+    {
+      "check": "CLI STK rotation invalidates old STK",
+      "passed": true
+    },
+    {
+      "check": "CLI created Silicon uses renamed identity and updated profile",
+      "passed": true
+    },
+    {
+      "check": "Old handle is reserved and same account can reclaim it",
+      "passed": true
+    },
+    {
+      "check": "CLI ownership offer, decline, renewed offer and acceptance",
+      "passed": true
+    },
+    {
+      "check": "CLI target cannot list pending vote",
+      "passed": true
+    },
+    {
+      "check": "CLI vote negative result, cancellation and voluntary step-down",
+      "passed": true
+    },
+    {
+      "check": "CLI filtered JSON and CSV export",
+      "passed": true
+    },
+    {
+      "check": "CLI leaving closes work membership and retains historical UUID",
+      "passed": true
+    },
+    {
+      "check": "CLI team deletion preserves org members",
+      "passed": true
+    },
+    {
+      "check": "CLI report queues local mock mail",
+      "passed": true
+    },
+    {
+      "check": "CLI logout clears selected app session",
+      "passed": true
+    },
+    {
+      "check": "CLI config rejects non-directory home",
+      "passed": true
+    }
+  ],
+  "environment": "Isolated local PostgreSQL, Accounts, Organizations and CLI; synthetic identities only",
+  "date": "2026-11-03"
+}

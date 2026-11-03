@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-03",
+  "org_id": "qa-api-6c4908c0",
+  "checks": [
+    "creator departure preserves organization with remaining owners",
+    "closed work session rejected",
+    "linked personal Ting inbox receives work removal"
+  ],
+  "passed": true,
+  "environment": "isolated local actual Accounts/Organizations/Ting"
+}

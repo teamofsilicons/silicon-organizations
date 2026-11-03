@@ -1,0 +1,9 @@
+/.dev/
+/target/
+/dist/
+__pycache__/
+/web/node_modules/
+/web/.next*/
+/web/.screens/
+.env
+.DS_Store

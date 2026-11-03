@@ -1,0 +1,123 @@
+{
+  "org_id": "qa-rec-e586cb8f",
+  "database": "organizations_recovery_e586cb8f",
+  "checks": [
+    {
+      "check": "half-created org ID remains unavailable after crash",
+      "passed": true
+    },
+    {
+      "check": "a different operation cannot take over a reserved organization",
+      "passed": true
+    },
+    {
+      "check": "original operation recovers first ownership without duplicate work account",
+      "passed": true
+    },
+    {
+      "check": "six concurrent identical-key mutations create one team",
+      "passed": true
+    },
+    {
+      "check": "concurrent replay produces one audit event",
+      "passed": true
+    },
+    {
+      "check": "same key with changed input rejected",
+      "passed": true
+    },
+    {
+      "check": "Accounts creation committed before Organizations process was killed",
+      "passed": true
+    },
+    {
+      "check": "new work account has restrictive policy before Organizations commit",
+      "passed": true
+    },
+    {
+      "check": "restart and original-key retry recover the Silicon and one-time credential",
+      "passed": true
+    },
+    {
+      "check": "cross-service recovery does not create a duplicate work account",
+      "passed": true
+    },
+    {
+      "check": "recovered account has one organization membership",
+      "passed": true
+    },
+    {
+      "check": "all concurrent policy retries report dependency failure before claiming enforcement",
+      "passed": true
+    },
+    {
+      "check": "failed authority projection remains durably queued",
+      "passed": true
+    },
+    {
+      "check": "pending authority change recovers after process restart and retry",
+      "passed": true
+    },
+    {
+      "check": "policy action audit is not duplicated by recovery",
+      "passed": true
+    },
+    {
+      "check": "recovered policy is enforced by real Accounts",
+      "passed": true
+    },
+    {
+      "check": "CLI signs in using a private stdin-only grant",
+      "passed": true
+    },
+    {
+      "check": "CLI reports real authority transport failure",
+      "passed": true
+    },
+    {
+      "check": "CLI stores one generated recovery key before retry",
+      "passed": true
+    },
+    {
+      "check": "same CLI command resumes after server restart without explicit key",
+      "passed": true
+    },
+    {
+      "check": "successful CLI recovery clears its pending operation",
+      "passed": true
+    },
+    {
+      "check": "CLI recovery writes one policy audit event",
+      "passed": true
+    },
+    {
+      "check": "authorized admin receives a new Silicon credential",
+      "passed": true
+    },
+    {
+      "check": "demoted manager cannot replay a cached Silicon credential",
+      "passed": true
+    },
+    {
+      "check": "real role notification remains queued during mail transport failure",
+      "passed": true
+    },
+    {
+      "check": "closed recipient's earlier notification becomes explicitly superseded",
+      "passed": true
+    },
+    {
+      "check": "superseded notification no longer retries",
+      "passed": true
+    },
+    {
+      "check": "closure notification remains eligible for private linked delivery",
+      "passed": true
+    },
+    {
+      "check": "superseding notification preserves the role audit event",
+      "passed": true
+    }
+  ],
+  "scope": "Real Accounts/PostgreSQL/Ting; controlled transport failures and private Organizations SIGKILL/restart"
+}

@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-03",
+  "org_id": "qa-api-6c4908c0",
+  "check": "Actual Ting recipient inbox contains role grant and removal notifications",
+  "passed": true,
+  "received_count": 2,
+  "environment": "local Accounts and real Ting backend"
+}
