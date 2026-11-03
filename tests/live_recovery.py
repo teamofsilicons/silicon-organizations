@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from live_logo_uploads import png
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / ".dev"
@@ -107,7 +108,7 @@ def run():
             s.bind(("127.0.0.1", port))
     runtime = json.loads((DEV / "runtime.json").read_text())
     fixture = json.loads((DEV / "acceptance-api-state.json").read_text())
-    first_party = fixture["personal"]["access_token"]
+    first_party = api.login_carbon("orgs-fixture@example.test")["access_token"]
     suffix = uuid.uuid4().hex[:8]
     database = "organizations_recovery_" + suffix
     subprocess.run([str(PG / "createdb"), "-h", "127.0.0.1", "-p", "5548", "-U", "postgres", database], check=True)
@@ -133,7 +134,12 @@ def run():
         process = start()
         personal = api.app_login(first_party)
         org = "qa-rec-" + suffix
-        create_body={"org_id": org, "name": "Recovery acceptance", "handle": "founder"}
+        def upload_logo():
+            request = urllib.request.Request(api.O + "/v1/logos", data=png(20,20), headers={"Content-Type":"image/png","Authorization":"Bearer "+personal["access_token"],"Idempotency-Key":str(uuid.uuid4())})
+            return json.load(urllib.request.urlopen(request, timeout=30))
+        creation_logo = upload_logo()
+        abandoned_logo = upload_logo()
+        create_body={"org_id": org, "name": "Recovery acceptance", "handle": "founder", "logo_id":creation_logo["id"]}
         create_key=str(uuid.uuid4())
         Faults.hold_creation=True
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -142,12 +148,22 @@ def run():
             process.kill();process.wait(timeout=10);Faults.release_creation.set()
             try: pending.result(timeout=10)
             except (OSError,urllib.error.URLError,http.client.RemoteDisconnected): pass
+        sql(database, "update organization_logos set created_at=created_at-172800")
         process=start()
+        check("pending creation keeps its uploaded logo beyond draft expiry", ready(api.O+"/v1/logos/"+creation_logo["id"]))
+        for _ in range(50):
+            if sql(database, "select count(*) from organization_logos where id='"+abandoned_logo["id"]+"'")=="0": break
+            time.sleep(.1)
+        check("expired unused logo is pruned on restart",sql(database,"select count(*) from organization_logos where id='"+abandoned_logo["id"]+"'")=="0")
+        check("creation recovery status identifies pending original operation",api.ok(api.O,"/v1/creations/status?key="+create_key,token=personal["access_token"])=={"status":"pending","org_id":org})
         check("half-created org ID remains unavailable after crash",api.ok(api.O,"/v1/orgs/availability/"+org)=={"available":False})
-        status,_=api.request(api.O,"/v1/orgs",create_body,personal["access_token"],str(uuid.uuid4()))
+        takeover_body = {key:value for key,value in create_body.items() if key != "logo_id"}
+        status,_=api.request(api.O,"/v1/orgs",takeover_body,personal["access_token"],str(uuid.uuid4()))
         check("a different operation cannot take over a reserved organization",status==409)
         created=api.ok(api.O,"/v1/orgs",create_body,personal["access_token"],create_key)
         check("original operation recovers first ownership without duplicate work account",sql("organizations_accounts",f"select count(*) from accounts where handle='c:founder.{org}'")=="1")
+        check("recovered creation attaches the original sanitized logo",created["org"]["logo_url"]==creation_logo["logo_url"])
+        check("creation recovery status confirms completion",api.ok(api.O,"/v1/creations/status?key="+create_key,token=personal["access_token"])=={"status":"complete","org_id":org})
         Faults.creation_seen.clear();Faults.release_creation.clear()
         work = created["work_account"]
         owner = api.app_login(first_party, work["uuid"])["access_token"]

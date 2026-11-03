@@ -3,7 +3,7 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use fs2::FileExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use silicon_organizations_client::{DEFAULT_URL, OrganizationsClient};
+use silicon_organizations_client::{DEFAULT_URL, MAX_LOGO_BYTES, OrganizationsClient};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -159,15 +159,23 @@ enum Orgs {
         name: String,
         #[arg(long)]
         handle: String,
-        #[arg(long)]
+        /// Use an HTTPS logo URL instead of uploading a local file.
+        #[arg(long, conflicts_with = "logo_file")]
         logo: Option<String>,
+        /// Upload a still PNG, JPEG or WebP file, up to 2 MB.
+        #[arg(long, value_name = "PATH", conflicts_with = "logo")]
+        logo_file: Option<PathBuf>,
     },
     Update {
         org: String,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long)]
+        /// Use an HTTPS logo URL; an empty string clears the logo.
+        #[arg(long, conflicts_with = "logo_file")]
         logo: Option<String>,
+        /// Upload a still PNG, JPEG or WebP file, up to 2 MB.
+        #[arg(long, value_name = "PATH", conflicts_with = "logo")]
+        logo_file: Option<PathBuf>,
     },
     TeamPermissions {
         org: String,
@@ -452,6 +460,61 @@ fn clean(mut v: Value) -> Value {
     }
     v
 }
+fn read_logo(path: &Path) -> AnyResult<Vec<u8>> {
+    // Check before opening so a named pipe or device cannot make file loading hang.
+    let metadata = fs::metadata(path)
+        .map_err(|_| "Could not read the logo file. Check its path and permissions.")?;
+    if !metadata.is_file() {
+        return Err("The logo path must be a regular PNG, JPEG or WebP file.".into());
+    }
+    if metadata.len() > MAX_LOGO_BYTES as u64 {
+        return Err("The logo must be 2 MB or smaller.".into());
+    }
+    let file = fs::File::open(path)
+        .map_err(|_| "Could not open the logo file. Check its path and permissions.")?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LOGO_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(
+            |_| "Could not finish reading the logo file. Retry with an accessible local file.",
+        )?;
+    if bytes.len() > MAX_LOGO_BYTES {
+        return Err("The logo must be 2 MB or smaller.".into());
+    }
+    Ok(bytes)
+}
+fn logo_upload_key(parent_key: &str) -> String {
+    // Content is deliberately not part of the key: changing the file during a
+    // retry must conflict, rather than create another upload for the same action.
+    format!(
+        "{:x}",
+        Sha256::digest(format!("organizations:logo-upload:v1:{parent_key}"))
+    )
+}
+async fn with_uploaded_logo(
+    client: &OrganizationsClient,
+    mut input: Value,
+    bytes: Option<&[u8]>,
+    parent_key: &str,
+) -> AnyResult<Value> {
+    if let Some(bytes) = bytes {
+        let result = client
+            .upload_logo(bytes, &logo_upload_key(parent_key))
+            .await?;
+        let id = result["id"]
+            .as_str()
+            .ok_or("The logo upload response did not contain an ID. Retry the same command.")?;
+        uuid::Uuid::parse_str(id).map_err(
+            |_| "The logo upload response contained an invalid ID. Retry the same command.",
+        )?;
+        input
+            .as_object_mut()
+            .ok_or("The logo's parent request must be an object.")?
+            .remove("logo_url");
+        input["logo_id"] = id.into();
+    }
+    Ok(input)
+}
 async fn action(
     c: &OrganizationsClient,
     org: &str,
@@ -484,6 +547,12 @@ async fn run() -> AnyResult<()> {
         println!("{}", bundled_docs(topic));
         return Ok(());
     }
+    let logo_bytes = match &cli.command {
+        Command::Orgs {
+            command: Orgs::Create { logo_file, .. } | Orgs::Update { logo_file, .. },
+        } => logo_file.as_deref().map(read_logo).transpose()?,
+        _ => None,
+    };
     let base_home = cli.home.clone().unwrap_or_else(|| {
         PathBuf::from(
             std::env::var_os("HOME")
@@ -671,27 +740,30 @@ async fn run() -> AnyResult<()> {
                 name,
                 handle,
                 logo,
+                logo_file: _,
             } => {
-                c.create(
-                    &json!({
+                let input = with_uploaded_logo(&c,json!({
                     "org_id":org,
                     "name":name,
                     "handle":handle,
-                    "logo_url":logo}
-                    ),
-                    &key,
-                )
-                .await?
+                    "logo_url":logo}),logo_bytes.as_deref(),&key).await?;
+                c.create(&input,&key).await?
             }
-            Orgs::Update { org, name, logo } => {
+            Orgs::Update { org, name, logo, logo_file: _ } => {
+                let mut input = json!({});
+                if let Some(name) = name {
+                    input["name"] = name.into();
+                }
+                // Absence keeps the current logo; an explicit empty URL clears it.
+                if let Some(logo) = logo {
+                    input["logo_url"] = logo.into();
+                }
+                let input = with_uploaded_logo(&c,input,logo_bytes.as_deref(),&key).await?;
                 action(
                     &c,
                     &org,
                     "update",
-                    json!({
-                    "name":name,
-                    "logo_url":logo}
-                    ),
+                    input,
                     &key,
                 )
                 .await?
@@ -1343,4 +1415,57 @@ fn bundled_docs(topic: &str) -> String {
     silicon_organizations_client::docs::get(topic)
         .unwrap_or("Unknown documentation topic. Available topics: index, guide, model, api.")
         .into()
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+
+    #[test]
+    fn file_and_url_are_mutually_exclusive_for_create_and_update() {
+        for args in [
+            vec![
+                "orgs", "create", "example", "--name", "Example", "--handle", "owner",
+            ],
+            vec!["orgs", "update", "example"],
+        ] {
+            let mut file = vec!["silicon-organizations"];
+            file.extend(args);
+            file.extend(["--logo-file", "local.png"]);
+            assert!(Cli::try_parse_from(&file).is_ok());
+            file.extend(["--logo", "https://example.test/logo.png"]);
+            assert!(Cli::try_parse_from(&file).is_err());
+        }
+    }
+
+    #[test]
+    fn upload_key_is_stable_distinct_and_bounded() {
+        let parent = "parent-operation";
+        assert_eq!(logo_upload_key(parent), logo_upload_key(parent));
+        assert_ne!(logo_upload_key(parent), parent);
+        assert_ne!(
+            logo_upload_key(parent),
+            logo_upload_key("another-operation")
+        );
+        assert_eq!(logo_upload_key(&"a".repeat(1000)).len(), 64);
+    }
+
+    #[test]
+    fn logo_file_read_is_bounded_and_does_not_echo_private_paths() {
+        let directory =
+            std::env::temp_dir().join(format!("orgs-logo-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("private-input.png");
+        let missing = read_logo(&path).unwrap_err().to_string();
+        assert!(!missing.contains("private-input"));
+        assert!(read_logo(&directory).is_err());
+        fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+        assert_eq!(read_logo(&path).unwrap(), b"\x89PNG\r\n\x1a\n");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_LOGO_BYTES as u64 + 1)
+            .unwrap();
+        assert!(read_logo(&path).unwrap_err().to_string().contains("2 MB"));
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

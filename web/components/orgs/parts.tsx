@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode, type AnchorHTMLAttributes } from "react";
+import { useRef, useState, type ReactNode, type AnchorHTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, X } from "lucide-react";
 import { Button } from "@/components/silicon-ui/button/button";
@@ -68,7 +68,7 @@ export function Heading({
     <div className="org-heading">
       <div>
         {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {description ? <p>{description}</p> : null}
       </div>
       {children ? <div className="org-actions">{children}</div> : null}
@@ -155,8 +155,11 @@ export function AppsPicker({
   disabled?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const search = query.trim();
   const results = useQuery({
-    queryKey: ["apps", query],
+    queryKey: ["apps", search],
     queryFn: () =>
       api<
         | {
@@ -164,32 +167,42 @@ export function AppsPicker({
             apps?: { app_id: string; name: string }[];
           }
         | { app_id: string; name: string }[]
-      >(`/apps?q=${encodeURIComponent(query)}`),
-    enabled: query.trim().length > 0,
+      >(`/apps?q=${encodeURIComponent(search)}`),
+    enabled: !disabled && search.length > 0,
     staleTime: 30000,
   });
   const apps = Array.isArray(results.data)
     ? results.data
     : (results.data?.items ?? results.data?.apps ?? []);
+  const available = apps.filter((app) => !value.includes(app.app_id)).slice(0, 8);
+  const exactId = /^[a-z0-9_-]+$/.test(search) ? search : null;
+  const alreadySelected = exactId !== null && value.includes(exactId);
   const add = (id: string) => {
-    if (id && !value.includes(id)) onChange([...value, id]);
+    if (disabled || !id || value.includes(id)) return;
+    onChange([...value, id]);
+    setNotice(`Added ${id} to your selection.`);
     setQuery("");
+    input.current?.focus();
   };
   return (
     <div className="org-form">
       <Input
+        ref={input}
         label={label}
         disabled={disabled}
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setNotice("");
+        }}
         placeholder="Search app names or IDs"
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            if (/^[a-z0-9_-]+$/.test(query)) add(query);
+            if (exactId && !alreadySelected) add(exactId);
           }
         }}
-        description="Search the Silicon Apps catalog, or type an exact app ID and press Enter."
+        description="Choose a catalog result, or enter an exact app ID and choose Add. You can also press Enter to add an exact ID."
       />
       {value.length ? (
         <div className="org-tags">
@@ -200,7 +213,11 @@ export function AppsPicker({
               variant="secondary"
               size="sm"
               disabled={disabled}
-              onClick={() => onChange(value.filter((item) => item !== id))}
+              onClick={() => {
+                onChange(value.filter((item) => item !== id));
+                setNotice(`Removed ${id} from your selection.`);
+                input.current?.focus();
+              }}
             >
               {id}
               <X size={12} />
@@ -209,25 +226,44 @@ export function AppsPicker({
           ))}
         </div>
       ) : null}
-      {query ? (
+      {notice ? (
+        <p className="org-help" role="status">{notice}</p>
+      ) : null}
+      {search ? (
         <div className="org-app-results">
-          {apps
-            .filter((app) => !value.includes(app.app_id))
-            .slice(0, 8)
-            .map((app) => (
-              <Button
-                key={app.app_id}
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => add(app.app_id)}
-              >
-                {app.name}
-                <small>{app.app_id}</small>
-              </Button>
-            ))}
+          {available.map((app) => (
+            <Button
+              key={app.app_id}
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              onClick={() => add(app.app_id)}
+            >
+              {app.name}
+              <small>{app.app_id}</small>
+            </Button>
+          ))}
           {results.isLoading ? (
-            <p className="org-help">Searching apps…</p>
+            <p className="org-help" role="status">Searching apps…</p>
+          ) : null}
+          {!results.isFetching && results.isSuccess && !available.length ? (
+            <p className="org-help" role="status">
+              {apps.length || alreadySelected
+                ? "Matching apps are already selected."
+                : `No catalog apps found for “${search}”. Try another name or add an exact app ID.`}
+            </p>
+          ) : null}
+          {exactId && !alreadySelected ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => add(exactId)}
+            >
+              Add exact ID: {exactId}
+            </Button>
           ) : null}
           <Problem error={results.error} />
         </div>

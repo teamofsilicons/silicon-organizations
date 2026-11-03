@@ -45,7 +45,7 @@ export function Invitation({ id, outcome }: { id: string; outcome?: string }) {
   const switchUrl = `/auth/start?switch=1&return_to=${encodeURIComponent(`/invites/${id}`)}`;
   const available = data?.status === "pending" && data.expires_at * 1000 > now;
   return (
-    <main className="org-landing">
+    <main className="org-landing org-invitation">
       <Link className="org-brand" href="/">
         Silicon Organizations
       </Link>

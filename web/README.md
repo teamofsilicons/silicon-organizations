@@ -2,7 +2,7 @@
 
 Next.js App Router, React, TypeScript and Silicon UI. The shared component sources and their registry checksums are retained in `components/silicon-ui/`. The Carbon-maintained `../understanding/UNDERSTANDING.md` is the product contract.
 
-Run `pnpm install`, then `pnpm dev`. Default local origin: `http://localhost:8661`. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` before release.
+Run `pnpm install`, then `pnpm dev`. Default local origin: `http://localhost:8661`. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` before release. With the local site running, `pnpm test:ux` checks guided Silicon setup; `pnpm test:recovery` checks interrupted creation; `pnpm test:handoff` checks creator key safety; and `pnpm test:creation-layout` checks compact viewports. These use intercepted fixture responses.
 
 ## Configuration
 
@@ -22,4 +22,4 @@ The workspace reads the server's capabilities and renders members, invitations, 
 
 `/docs` renders the actual root `docs/*.md`, bundled by `scripts/build-docs.mjs` before development, typechecking and builds. Raw HTML in Markdown is not executed. The site records no telemetry.
 
-The theme follows the system's light/dark preference. `pnpm screens` checks isolated fixture layouts at 1440 and 390 pixels in both themes, including permission and profile dialogs. It performs no live mutations; browser acceptance against the dedicated local Accounts stack is recorded separately.
+The neutral system-font design follows Accounts `web/blank-canvas` at `9dc6583`. Like that reference, the application stays in light mode regardless of system preference. Desktop uses an inset scrolling page and fixed navigation; mobile opens the complete navigation in a modal. Sections have durable `?org=…&section=…` URLs. `pnpm screens` checks isolated fixture layouts at 1440 and 390 pixels under both system color preferences, including guided flows and permission/profile dialogs. It performs no live mutations; browser acceptance against the dedicated local Accounts stack is recorded separately.

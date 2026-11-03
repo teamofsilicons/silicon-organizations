@@ -1,0 +1,36 @@
+{
+  "checks": [
+    {
+      "width": 390,
+      "height": 844,
+      "footerVisible": true,
+      "keyboardFocus": true,
+      "noOverlap": true,
+      "lastContentReachable": true
+    },
+    {
+      "width": 390,
+      "height": 568,
+      "footerVisible": true,
+      "keyboardFocus": true,
+      "noOverlap": true,
+      "lastContentReachable": true
+    },
+    {
+      "width": 320,
+      "height": 480,
+      "footerVisible": true,
+      "keyboardFocus": true,
+      "noOverlap": true,
+      "lastContentReachable": true
+    },
+    {
+      "width": 390,
+      "height": 360,
+      "footerVisible": true,
+      "keyboardFocus": true,
+      "noOverlap": true,
+      "lastContentReachable": true
+    }
+  ]
+}

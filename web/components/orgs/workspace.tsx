@@ -1,7 +1,13 @@
 "use client";
 import Link from "next/link";
 import Image from "next/image";
-import { useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+} from "react";
 import {
   Building2,
   Users,
@@ -13,9 +19,13 @@ import {
   HelpCircle,
   Plus,
   Mail,
+  Menu,
+  UserRound,
+  LogOut,
+  ArrowLeftRight,
+  BookOpen,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { api, useMe, useOrganization, useAction, ApiError } from "@/lib/api";
+import { useMe, useOrganization, useAction, ApiError } from "@/lib/api";
 import { memberIsAdmin, orgOf, type Organization } from "@/lib/types";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
 import {
@@ -25,7 +35,6 @@ import {
   Card,
   Heading,
   Empty,
-  Input,
   Problem,
   Tag,
 } from "./parts";
@@ -35,6 +44,8 @@ import { Governance } from "./governance";
 import { AccessSettings, GeneralSettings } from "./settings";
 import { Logs } from "./logs";
 import { Report } from "./report";
+import { CreateOrganization } from "./create-organization";
+import { DropdownMenu } from "@/components/silicon-ui/dropdown-menu/dropdown-menu";
 const subscribe = (cb: () => void) => {
   window.addEventListener("popstate", cb);
   return () => window.removeEventListener("popstate", cb);
@@ -44,8 +55,25 @@ export function Workspace() {
   const query = useSyncExternalStore(subscribe, locationSnapshot, () => "");
   const params = new URLSearchParams(query);
   const selected = params.get("org");
-  const [tab, setTab] = useState("overview");
+  const requestedTab = params.get("section") ?? "overview";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const previousLocation = useRef(query);
+  useEffect(() => {
+    if (previousLocation.current !== query) {
+      previousLocation.current = query;
+      const frame = requestAnimationFrame(() => {
+        const main = document.getElementById("main");
+        const heading = main?.querySelector<HTMLElement>("h1");
+        (heading ?? main)?.focus({ preventScroll: true });
+        main?.scrollTo({ top: 0 });
+        if (window.matchMedia("(max-width: 899px)").matches)
+          window.scrollTo({ top: 0 });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [query]);
   const [creating, setCreating] = useState(false);
+  const [creatingBusy, setCreatingBusy] = useState(false);
   const [reporting, setReporting] = useState(false);
   const me = useMe();
   const detail = useOrganization(selected);
@@ -53,9 +81,10 @@ export function Workspace() {
     const url = new URL(window.location.href);
     if (org) url.searchParams.set("org", org);
     else url.searchParams.delete("org");
+    url.searchParams.delete("section");
     window.history.pushState(null, "", url);
     window.dispatchEvent(new PopStateEvent("popstate"));
-    setTab("overview");
+    setMenuOpen(false);
   };
   if (me.error instanceof ApiError && me.error.status === 401)
     return <Landing reason={params.get("signin")} />;
@@ -96,285 +125,404 @@ export function Workspace() {
       ? [{ id: "settings", label: "Settings", icon: Settings2 }]
       : []),
   ];
+  const tab = nav.some((item) => item.id === requestedTab)
+    ? requestedTab
+    : "overview";
+  const sectionHref = (section: string) => {
+    const next = new URLSearchParams();
+    if (selected) next.set("org", selected);
+    if (section !== "overview") next.set("section", section);
+    return next.size ? `/?${next}` : "/";
+  };
+  const navigate = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (
+      event.button ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    if (`${window.location.pathname}${window.location.search}` !== href) {
+      window.history.pushState(null, "", href);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+    setMenuOpen(false);
+  };
+  const navigation = (
+    <>
+      <div className="org-context">
+        <div className="org-context-mark">
+          {org?.logo_url ? (
+            <Image
+              src={org.logo_url}
+              width={32}
+              height={32}
+              alt=""
+              unoptimized
+            />
+          ) : (
+            <Building2 size={22} />
+          )}
+        </div>
+        <div>
+          <strong>{org?.name ?? "Your organizations"}</strong>
+          <small>{org?.org_id ?? "People, teams and work"}</small>
+        </div>
+      </div>
+      <nav className="org-nav" aria-label="Organization navigation">
+        {selected ? (
+          nav.map((item) => (
+            <Link
+              key={item.id}
+              href={sectionHref(item.id)}
+              aria-current={tab === item.id ? "page" : undefined}
+              onClick={(event) => navigate(event, sectionHref(item.id))}
+            >
+              <item.icon size={18} aria-hidden="true" />
+              {item.label}
+            </Link>
+          ))
+        ) : (
+          <Link
+            href="/"
+            aria-current="page"
+            onClick={(event) => navigate(event, "/")}
+          >
+            <Building2 size={18} aria-hidden="true" />
+            Your organizations
+          </Link>
+        )}
+      </nav>
+      <div className="org-sidebar-foot">
+        {selected ? (
+          <Link href="/" onClick={(event) => navigate(event, "/")}>
+            <Building2 size={17} aria-hidden="true" />
+            All organizations
+          </Link>
+        ) : null}
+        <Link href="/docs">
+          <BookOpen size={17} aria-hidden="true" />
+          Documentation
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            setMenuOpen(false);
+            setReporting(true);
+          }}
+        >
+          <HelpCircle size={17} aria-hidden="true" />
+          Report a problem
+        </button>
+      </div>
+    </>
+  );
   return (
     <div className="org-shell">
-      <aside className="org-sidebar">
-        <Brand />
-        <nav aria-label="Organization navigation">
-          {selected ? (
-            nav.map((item) => (
-              <Button
-                key={item.id}
-                variant="ghost"
-                aria-current={tab === item.id ? "page" : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                <item.icon size={17} />
-                {item.label}
-              </Button>
-            ))
-          ) : (
-            <Button variant="ghost" aria-current="page">
-              <Building2 size={17} />
-              Your organizations
-            </Button>
-          )}
-        </nav>
-        <div className="org-sidebar-foot">
-          <Button variant="ghost" size="sm" onClick={() => open(null)}>
-            All organizations
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <header className="org-topbar">
+        <div className="org-topbar-start">
+          <Button
+            className="org-menu-trigger"
+            variant="ghost"
+            size="sm"
+            aria-label="Open navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu size={20} />
           </Button>
-          <Link href="/docs">
-            Documentation <ArrowUpRight size={12} />
-          </Link>
-          <Button variant="ghost" size="sm" onClick={() => setReporting(true)}>
-            <HelpCircle size={15} />
-            Report a problem
-          </Button>
-          <span>
-            Silicon Organizations
-            <br />
-            Your work belongs here.
-          </span>
+          <Brand />
         </div>
-      </aside>
-      <main className="org-main" id="main">
-        <header className="org-topbar">
-          <div>
-            <strong>{org?.name ?? "Your organizations"}</strong>
-            <small>{account.id}</small>
-          </div>
-          <div className="org-topbar-actions">
-            <a
-              href={`/auth/start?return_to=${encodeURIComponent(query ? `/${query}` : "/")}`}
-            >
-              Switch account
-            </a>
-            <form action="/auth/sign-out" method="post">
-              <Button type="submit" variant="ghost" size="sm">
-                Sign out
-              </Button>
-            </form>
-          </div>
-        </header>
-        <div className="org-content">
-          {!selected ? (
-            <>
-              <Heading
-                title="A place for your organization"
-                description="Manage your people, organize teams, and choose the apps your work accounts can use."
-                eyebrow="Your workspace"
-              >
-                {!work ? (
-                  <Button onClick={() => setCreating(true)}>
-                    <Plus size={16} />
-                    Create an org
-                  </Button>
-                ) : null}
-              </Heading>
-              {work ? (
-                <Card>
-                  <p>
-                    You are using a work account. Switch to your personal
-                    account to create an organization.
-                  </p>
-                </Card>
-              ) : null}
-              <div className="org-grid">
-                {me.data.organizations.map((item) => (
-                  <OrgCard
-                    key={item.org_id}
-                    org={item}
-                    onOpen={() => open(item.org_id)}
-                  />
-                ))}
-              </div>
-              {!me.data.organizations.length ? (
-                <Empty
-                  title="Your organizations start here"
-                  action={
-                    !work ? (
-                      <Button onClick={() => setCreating(true)}>
-                        Create an org
-                      </Button>
-                    ) : undefined
-                  }
+        <div className="org-topbar-actions">
+          <DropdownMenu
+            label={account.id ?? account.display_name}
+            icon={<UserRound size={18} />}
+            items={[
+              {
+                label: "Switch account",
+                icon: <ArrowLeftRight size={16} />,
+                onSelect: () =>
+                  window.location.assign(
+                    new URL(
+                      `/auth/start?return_to=${encodeURIComponent(query ? `/${query}` : "/")}`,
+                      window.location.origin,
+                    ).toString(),
+                  ),
+              },
+              {
+                label: "Sign out",
+                icon: <LogOut size={16} />,
+                separatorBefore: true,
+                onSelect: () =>
+                  (
+                    document.getElementById(
+                      "org-sign-out",
+                    ) as HTMLFormElement | null
+                  )?.requestSubmit(),
+              },
+            ]}
+          />
+          <form
+            id="org-sign-out"
+            action="/auth/sign-out"
+            method="post"
+            hidden
+          />
+        </div>
+      </header>
+      <div className="org-shell-body">
+        <aside className="org-sidebar">{navigation}</aside>
+        <main className="org-main" id="main" tabIndex={-1}>
+          <div className="org-content">
+            {!selected ? (
+              <>
+                <Heading
+                  title="Your organizations"
+                  description="Manage your people, organize teams, and choose the apps your work accounts can use."
                 >
-                  Create an organization from your personal account, or accept
-                  an invitation to join one.
-                </Empty>
-              ) : null}
-              {me.data.invites.length ? (
-                <Card title="Invitations">
-                  <div>
-                    {me.data.invites.map((invite) => (
-                      <div key={invite.id} className="org-row">
-                        <Mail size={20} />
-                        <div className="org-row-text">
-                          <strong>
-                            {invite.org_name ??
-                              invite.org_id ??
-                              "Organization invitation"}
-                          </strong>
-                          <small>{invite.target}</small>
-                        </div>
-                        <a href={`/invites/${encodeURIComponent(invite.id)}`}>
-                          Review invite →
-                        </a>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              ) : null}
-            </>
-          ) : detail.isLoading ? (
-            <p role="status">Loading the organization…</p>
-          ) : detail.error ? (
-            <>
-              {detail.error instanceof ApiError &&
-              detail.error.status === 403 &&
-              me.data.organizations.some((item) => item.org_id === selected) ? (
-                <Card title="Use your work account">
-                  <p>
-                    Sign into this organization with its work account. Your
-                    personal account stays separate.
-                  </p>
-                  <a
-                    href={`/auth/start?return_to=${encodeURIComponent(`/?org=${selected}`)}`}
-                  >
-                    Choose your work account →
-                  </a>
-                </Card>
-              ) : (
-                <Problem error={detail.error} />
-              )}
-              <Button variant="secondary" onClick={() => open(null)}>
-                Back to your organizations
-              </Button>
-            </>
-          ) : detail.data ? (
-            <>
-              {work !== selected ? (
-                <Card>
-                  <h2>Use your work account</h2>
-                  <p>
-                    Switch to your {org?.name} work account to manage this
-                    organization.
-                  </p>
-                  <a
-                    href={`/auth/start?return_to=${encodeURIComponent(`/?org=${selected}`)}`}
-                  >
-                    Choose your work account →
-                  </a>
-                </Card>
-              ) : null}
-              {tab === "overview" ? (
-                <>
-                  <Heading
-                    title={org!.name}
-                    description="Your people, teams and app access in one place."
-                    eyebrow={org!.org_id}
-                  />
-                  <div className="org-stats">
-                    <div className="org-stat">
-                      <strong>
-                        {
-                          detail.data.members.filter((m) => !m.removed_at)
-                            .length
-                        }
-                      </strong>
-                      <span>Members</span>
-                    </div>
-                    <div className="org-stat">
-                      <strong>{detail.data.teams.length}</strong>
-                      <span>Teams</span>
-                    </div>
-                    <div className="org-stat">
-                      <strong>
-                        {detail.data.members.filter((m) => m.owner).length}
-                      </strong>
-                      <span>Owners</span>
-                    </div>
-                  </div>
-                  <div className="org-grid">
-                    <Card title="Owners & admins">
-                      {detail.data.members
-                        .filter((m) => memberIsAdmin(m, detail.data!.teams))
-                        .map((member) => (
-                          <div className="org-row" key={member.uuid}>
-                            <div className="org-row-text">
-                              <strong>{member.display_name}</strong>
-                              <small>{member.id}</small>
-                            </div>
-                            <Tag>
-                              {member.owner
-                                ? "Owner"
-                                : member.admin
-                                  ? "Admin"
-                                  : "Admin via team"}
-                            </Tag>
-                          </div>
-                        ))}
-                    </Card>
-                    <Card title="Your teams">
-                      {detail.data.teams
-                        .filter((t) => t.members.includes(account.uuid))
-                        .map((team) => (
-                          <div key={team.id} className="org-row">
-                            <div className="org-row-text">
-                              <strong>{team.name}</strong>
-                              <small>{team.description}</small>
-                            </div>
-                            {team.admins.includes(account.uuid) ? (
-                              <Tag>Team admin</Tag>
-                            ) : null}
-                          </div>
-                        ))}
-                      {!detail.data.teams.some((t) =>
-                        t.members.includes(account.uuid),
-                      ) ? (
-                        <p>You are not in any teams yet.</p>
-                      ) : null}
-                    </Card>
-                  </div>
-                  {detail.data.owner_offers.some(
-                    (offer) =>
-                      offer.member === account.uuid &&
-                      offer.status === "pending",
-                  ) ? (
-                    <Governance detail={detail.data} account={account} />
+                  {!work ? (
+                    <Button onClick={() => setCreating(true)}>
+                      <Plus size={16} />
+                      Create an org
+                    </Button>
                   ) : null}
-                  <Leave org={selected} />
-                </>
-              ) : null}
-              {tab === "members" ? (
-                <Members detail={detail.data} account={account} />
-              ) : null}
-              {tab === "teams" ? (
-                <Teams detail={detail.data} account={account} />
-              ) : null}
-              {tab === "governance" ? (
-                <Governance detail={detail.data} account={account} />
-              ) : null}
-              {tab === "access" ? (
-                <AccessSettings detail={detail.data} />
-              ) : null}
-              {tab === "logs" ? <Logs detail={detail.data} /> : null}
-              {tab === "settings" ? (
-                <GeneralSettings detail={detail.data} />
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      </main>
-      <Dialog open={creating} onOpenChange={setCreating}>
+                </Heading>
+                {work ? (
+                  <Card>
+                    <p>
+                      You are using a work account. Switch to your personal
+                      account to create an organization.
+                    </p>
+                  </Card>
+                ) : null}
+                <div className="org-grid">
+                  {me.data.organizations.map((item) => (
+                    <OrgCard
+                      key={item.org_id}
+                      org={item}
+                      onOpen={() => open(item.org_id)}
+                    />
+                  ))}
+                </div>
+                {!me.data.organizations.length ? (
+                  <Empty
+                    title="Your organizations start here"
+                    action={
+                      !work ? (
+                        <Button onClick={() => setCreating(true)}>
+                          Create an org
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    Create an organization from your personal account, or accept
+                    an invitation to join one.
+                  </Empty>
+                ) : null}
+                {me.data.invites.length ? (
+                  <Card title="Invitations">
+                    <div>
+                      {me.data.invites.map((invite) => (
+                        <div key={invite.id} className="org-row">
+                          <Mail size={20} />
+                          <div className="org-row-text">
+                            <strong>
+                              {invite.org_name ??
+                                invite.org_id ??
+                                "Organization invitation"}
+                            </strong>
+                            <small>{invite.target}</small>
+                          </div>
+                          <a href={`/invites/${encodeURIComponent(invite.id)}`}>
+                            Review invite →
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                ) : null}
+              </>
+            ) : detail.isLoading ? (
+              <p role="status">Loading the organization…</p>
+            ) : detail.error ? (
+              <>
+                {detail.error instanceof ApiError &&
+                detail.error.status === 403 &&
+                me.data.organizations.some(
+                  (item) => item.org_id === selected,
+                ) ? (
+                  <Card title="Use your work account">
+                    <p>
+                      Sign into this organization with its work account. Your
+                      personal account stays separate.
+                    </p>
+                    <a
+                      href={`/auth/start?return_to=${encodeURIComponent(`/?org=${selected}`)}`}
+                    >
+                      Choose your work account →
+                    </a>
+                  </Card>
+                ) : (
+                  <Problem error={detail.error} />
+                )}
+                <Button variant="secondary" onClick={() => open(null)}>
+                  Back to your organizations
+                </Button>
+              </>
+            ) : detail.data ? (
+              <>
+                {work !== selected ? (
+                  <Card>
+                    <h2>Use your work account</h2>
+                    <p>
+                      Switch to your {org?.name} work account to manage this
+                      organization.
+                    </p>
+                    <a
+                      href={`/auth/start?return_to=${encodeURIComponent(`/?org=${selected}`)}`}
+                    >
+                      Choose your work account →
+                    </a>
+                  </Card>
+                ) : null}
+                {tab === "overview" ? (
+                  <>
+                    <Heading
+                      title={org!.name}
+                      description="Your people, teams and app access in one place."
+                      eyebrow={org!.org_id}
+                    />
+                    <div className="org-stats">
+                      <div className="org-stat">
+                        <strong>
+                          {
+                            detail.data.members.filter((m) => !m.removed_at)
+                              .length
+                          }
+                        </strong>
+                        <span>Members</span>
+                      </div>
+                      <div className="org-stat">
+                        <strong>{detail.data.teams.length}</strong>
+                        <span>Teams</span>
+                      </div>
+                      <div className="org-stat">
+                        <strong>
+                          {detail.data.members.filter((m) => m.owner).length}
+                        </strong>
+                        <span>Owners</span>
+                      </div>
+                    </div>
+                    <div className="org-grid">
+                      <Card title="Owners & admins">
+                        {detail.data.members
+                          .filter((m) => memberIsAdmin(m, detail.data!.teams))
+                          .map((member) => (
+                            <div className="org-row" key={member.uuid}>
+                              <div className="org-row-text">
+                                <strong>{member.display_name}</strong>
+                                <small>{member.id}</small>
+                              </div>
+                              <Tag>
+                                {member.owner
+                                  ? "Owner"
+                                  : member.admin
+                                    ? "Admin"
+                                    : "Admin via team"}
+                              </Tag>
+                            </div>
+                          ))}
+                      </Card>
+                      <Card title="Your teams">
+                        {detail.data.teams
+                          .filter((t) => t.members.includes(account.uuid))
+                          .map((team) => (
+                            <div key={team.id} className="org-row">
+                              <div className="org-row-text">
+                                <strong>{team.name}</strong>
+                                <small>{team.description}</small>
+                              </div>
+                              {team.admins.includes(account.uuid) ? (
+                                <Tag>Team admin</Tag>
+                              ) : null}
+                            </div>
+                          ))}
+                        {!detail.data.teams.some((t) =>
+                          t.members.includes(account.uuid),
+                        ) ? (
+                          <p>You are not in any teams yet.</p>
+                        ) : null}
+                      </Card>
+                    </div>
+                    {detail.data.owner_offers.some(
+                      (offer) =>
+                        offer.member === account.uuid &&
+                        offer.status === "pending",
+                    ) ? (
+                      <Governance detail={detail.data} account={account} />
+                    ) : null}
+                    <Leave org={selected} />
+                  </>
+                ) : null}
+                {tab === "members" ? (
+                  <Members detail={detail.data} account={account} />
+                ) : null}
+                {tab === "teams" ? (
+                  <Teams detail={detail.data} account={account} />
+                ) : null}
+                {tab === "governance" ? (
+                  <Governance detail={detail.data} account={account} />
+                ) : null}
+                {tab === "access" ? (
+                  <AccessSettings detail={detail.data} />
+                ) : null}
+                {tab === "logs" ? <Logs detail={detail.data} /> : null}
+                {tab === "settings" ? (
+                  <GeneralSettings detail={detail.data} />
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </main>
+      </div>
+      <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
+        <DialogContent
+          className="org-navigation-dialog"
+          title="Organization navigation"
+        >
+          <div className="org-mobile-navigation">{navigation}</div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={creating}
+        onOpenChange={(open) => {
+          if (!creatingBusy) setCreating(open);
+        }}
+      >
         <DialogContent
           title="Create an organization"
-          description="An org gets its own identity. You will be its first owner, with a separate work account."
+          description="Set up your organization and first work account."
+          className="org-flow-dialog"
+          aria-busy={creatingBusy}
+          onEscapeKeyDown={(event) => {
+            if (creatingBusy) event.preventDefault();
+          }}
+          onPointerDownOutside={(event) => {
+            if (creatingBusy) event.preventDefault();
+          }}
         >
-          <CreateOrg
-            suggested={account.id?.split(":")[1] ?? ""}
+          <CreateOrganization
+            account={account}
+            onBusyChange={setCreatingBusy}
+            onCancel={() => setCreating(false)}
             onCreated={(id) => {
+              setCreatingBusy(false);
               setCreating(false);
               open(id);
             }}
@@ -391,11 +539,14 @@ export function Workspace() {
 }
 function Brand() {
   return (
-    <Link href="/" className="org-brand">
-      <Building2 className="org-mark" size={30} />
-      <span>
-        Silicon
-        <br /> Organizations
+    <Link
+      href="/"
+      className="org-brand"
+      aria-label="Silicon Organizations home"
+    >
+      <Building2 className="org-mark" size={22} aria-hidden="true" />
+      <span className="org-brand-text">
+        Team of Silicons <span>Organizations</span>
       </span>
     </Link>
   );
@@ -425,93 +576,6 @@ function OrgCard({ org, onOpen }: { org: Organization; onOpen: () => void }) {
         Open organization →
       </Button>
     </Card>
-  );
-}
-function CreateOrg({
-  suggested,
-  onCreated,
-}: {
-  suggested: string;
-  onCreated: (id: string) => void;
-}) {
-  const [name, setName] = useState("");
-  const [id, setId] = useState("");
-  const [handle, setHandle] = useState(suggested);
-  const [logo, setLogo] = useState("");
-  const create = useAction<{ org?: Organization; org_id?: string }>("/orgs");
-  const available = useQuery({
-    queryKey: ["org-availability", id],
-    queryFn: () =>
-      api<{ available: boolean }>(
-        `/orgs/availability/${encodeURIComponent(id)}`,
-      ),
-    enabled: /^[a-z0-9_-]{3,30}$/.test(id),
-    retry: false,
-  });
-  return (
-    <form
-      className="org-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void create
-          .mutateAsync({ org_id: id, name, handle, logo_url: logo || null })
-          .then((result) =>
-            onCreated(result.org?.org_id ?? result.org_id ?? id),
-          )
-          .catch(() => {});
-      }}
-    >
-      <Input
-        label="Organization name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        required
-        maxLength={100}
-      />
-      <Input
-        label="Org ID"
-        value={id}
-        onChange={(e) => setId(e.target.value.toLowerCase())}
-        pattern="[a-z0-9_-]{3,30}"
-        minLength={3}
-        maxLength={30}
-        required
-        error={
-          available.data?.available === false
-            ? "This org ID is already taken."
-            : undefined
-        }
-        description={
-          available.data?.available
-            ? "Available. This ID is permanent."
-            : "Permanent. 3–30 letters, numbers, hyphens or underscores."
-        }
-      />
-      <Input
-        label="Your work handle"
-        value={handle}
-        onChange={(e) => setHandle(e.target.value.toLowerCase())}
-        pattern="[a-z0-9_-]{3,30}"
-        minLength={3}
-        maxLength={30}
-        required
-        description={`Your work account will be ${handle || "handle"}.${id || "org_id"}.`}
-      />
-      <Input
-        label="Logo URL (optional)"
-        type="url"
-        value={logo}
-        onChange={(e) => setLogo(e.target.value)}
-      />
-      <Problem error={create.error} />
-      <Button
-        type="submit"
-        disabled={available.data?.available === false}
-        loading={create.isPending}
-      >
-        Create organization
-      </Button>
-    </form>
   );
 }
 function Leave({ org }: { org: string }) {

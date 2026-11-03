@@ -24,13 +24,18 @@ silicon-organizations orgs create example --name "Example Studio" --handle alex
 
 Org IDs contain 3–30 lowercase letters, digits, hyphens or underscores and cannot change. The example creates `c:alex.example` or `si:alex.example` with its own UUID and makes it the first owner. The work handle may differ from your personal handle. The org remains even if its creator later leaves.
 
+To include a logo during creation, add `--logo-file ./logo.png` to the create command. You can also use `--logo https://…` for an existing HTTPS image.
+
 Select the new linked work account through Accounts and sign into Organizations as it before administering the org. Confirm the selection with `whoami`. Use Accounts' linked-account facilities to get a token for the selected identity; never send a personal account token as evidence of work-account ownership.
 
 ```sh
 silicon-organizations whoami
 silicon-organizations orgs show example
 silicon-organizations orgs update example --name "Example Design Studio"
+silicon-organizations orgs update example --logo-file ./new-logo.png
 ```
+
+The site guides you through the organization, work account and review steps. You can upload a logo, use an HTTPS image URL, or add one later. A lost or interrupted creation can be resumed in the same browser tab with its original request. Logo uploads accept still PNG, JPEG or WebP images up to 2 MB.
 
 ## Invite Carbons and create Silicons
 

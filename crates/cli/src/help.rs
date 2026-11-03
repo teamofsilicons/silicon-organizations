@@ -17,8 +17,8 @@ fn enrich(cmd: Command, path: &str) -> Command {
         "orgs" | "orgs list" => "orgs list --json",
         "orgs available" => "orgs available acme",
         "orgs show" => "orgs show acme",
-        "orgs create" => "orgs create acme --name 'Acme' --handle founder",
-        "orgs update" => "orgs update acme --name 'Acme Labs'",
+        "orgs create" => "orgs create acme --name 'Acme' --handle founder --logo-file ./logo.png",
+        "orgs update" => "orgs update acme --name 'Acme Labs' --logo-file ./logo.png",
         "orgs team-permissions" => "orgs team-permissions acme --enabled --members --settings",
         "invites" | "invites list" => "invites list acme",
         "invites show" => "invites show INVITE_UUID",
@@ -79,7 +79,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
             "The home must already exist. Each home has its own private Organizations session and recovery journal. Changing the service URL requires a fresh sign-in; tokens are never forwarded to a different server."
         }
         "orgs" => {
-            "Create from a personal Carbon or Silicon. Organization management uses your linked work account. Owners control org details, app policy and the admin-team permission switches. List/show reflects your current role."
+            "Create from a personal Carbon or Silicon. Organization management uses your linked work account. Owners control org details, app policy and the admin-team permission switches. List/show reflects your current role. Use --logo-file for a still PNG, JPEG or WebP up to 2 MB, or --logo for an HTTPS URL; choose one. Images must be at most 4 million pixels and 4096 pixels per side. Uploads and the parent change have separate stable recovery keys: retry the same command with the unchanged file after a connection failure. Unattached uploads expire after 24 hours."
         }
         "invites" => {
             "Targets are a verified email address or c:handle. Org admins can invite; team admins can invite only into their teams. Admin roles need Manage admins. Invite acceptance must use the intended recipient identity; an already-owned email is linked to that identity. Unowned email onboarding creates only the work account. Invites expire after two weeks."

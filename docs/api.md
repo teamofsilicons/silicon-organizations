@@ -12,7 +12,10 @@ The public API lives under `/v1` at the configured Organizations origin. Authent
 | `GET /v1/me` | Current account, its organization list and addressed invitations. |
 | `GET /v1/orgs` | Organizations visible to the selected account. |
 | `GET /v1/orgs/availability/{org_id}` | `{available: boolean}`. |
-| `POST /v1/orgs` | Create with `{org_id, name, handle, logo_url?}` from a personal account. |
+| `POST /v1/logos` | Upload a PNG, JPEG or WebP logo as the raw request body. Requires authentication and an idempotency key. |
+| `GET /v1/logos/{id}` | Serve the sanitized, resized PNG for an uploaded logo. |
+| `POST /v1/orgs` | Create with `{org_id, name, handle, logo_id?}` or an HTTPS `logo_url` from a personal account. |
+| `GET /v1/creations/status?key=…` | Check the current account's creation attempt after an uncertain response. |
 | `GET /v1/orgs/{org_id}` | Authorized org/member/team/invite/governance view and capabilities. |
 | `POST /v1/orgs/{org_id}/actions` | Public domain action with an `action` discriminator. |
 | `GET /v1/invites/{invite}` | Invitation acceptance context. |
@@ -23,6 +26,8 @@ The public API lives under `/v1` at the configured Organizations origin. Authent
 | `POST /v1/reports` | Queue `{message, pr?}` to the three report recipients. |
 
 Actions cover organization updates, invitations, work handle changes, Silicon creation/STK rotation, membership closure, owner offers and acceptance, removal votes, admin assignment, team structure/membership/admins, and app policies. The CLI command guide demonstrates the public actions. Use `action ORG ACTION --data JSON` when an integration needs the underlying JSON form.
+
+Logo uploads must be still images of at most 2 MB, 4096 pixels on either side, and four million total pixels. The response includes `id`, `logo_url`, dimensions and draft expiry. Send `logo_id` when creating an org or updating its identity; it cannot be combined with a non-null `logo_url`. Drafts expire after 24 hours unless a pending creation has reserved them. Uploaded files are decoded and re-encoded as PNG before publication. Uploads and attachments are restricted to the authenticated creator or the organization's owners and admins.
 
 ## Rust usage
 
@@ -36,6 +41,8 @@ use serde_json::json;
 let client = OrganizationsClient::new("https://organizations.teamofsilicons.com")?
     .with_token(token);
 let organization = client.organization("example").await?;
+let logo = client.upload_logo(&std::fs::read("logo.png")?, "upload-logo-20261104").await?;
+// Pass logo["id"] as logo_id in a create or update action.
 let team = client.action("example", &json!({
     "action": "team_create",
     "name": "Design",

@@ -113,6 +113,7 @@ async function main() {
   try {
     for (const width of [1440, 390])
       for (const theme of ["light", "dark"] as const) {
+        let personalView = false;
         const context = await browser.newContext({
           viewport: { width, height: width === 390 ? 844 : 1000 },
           colorScheme: theme,
@@ -131,11 +132,20 @@ async function main() {
             throw new Error("Visual fixture must never submit a mutation");
           if (path === "/me")
             data = {
-              account: fixture.members[0],
+              account: personalView
+                ? {
+                    uuid: "personal",
+                    id: "c:alex",
+                    kind: "carbon",
+                    display_name: "Alex Morgan",
+                  }
+                : fixture.members[0],
               organizations: [fixture.org],
               invites: [],
             };
           else if (path === "/orgs/studio") data = fixture;
+          else if (path.startsWith("/orgs/availability/"))
+            data = { available: true };
           else if (path === "/invites/invite")
             data = {
               id: "invite",
@@ -174,10 +184,24 @@ async function main() {
         await page
           .getByRole("heading", { name: "Northstar Studio", exact: true })
           .waitFor();
-        await page.evaluate((theme) => {
-          document.documentElement.dataset.theme = theme;
-        }, theme);
         await page.evaluate(() => document.fonts.ready);
+        const selectSection = async (label: string) => {
+          if (width < 900) {
+            await page.getByRole("button", { name: "Open navigation" }).click();
+            const navigation = page
+              .getByRole("dialog")
+              .getByRole("navigation", { name: "Organization navigation" });
+            await navigation
+              .getByRole("link", { name: label, exact: true })
+              .click();
+            await page.getByRole("dialog").waitFor({ state: "hidden" });
+          } else {
+            await page
+              .getByRole("navigation", { name: "Organization navigation" })
+              .getByRole("link", { name: label, exact: true })
+              .click();
+          }
+        };
         for (const [name, nav] of [
           ["overview", null],
           ["members", "Members"],
@@ -187,11 +211,7 @@ async function main() {
           ["logs", "Activity log"],
           ["settings", "Settings"],
         ] as const) {
-          if (nav)
-            await page
-              .getByRole("navigation", { name: "Organization navigation" })
-              .getByRole("button", { name: nav, exact: true })
-              .click();
+          if (nav) await selectSection(nav);
           await page.waitForTimeout(300);
           await page.screenshot({
             path: `.screens/${name}--${theme}-${width}.png`,
@@ -205,10 +225,11 @@ async function main() {
               `${name}/${theme}/${width}: horizontal page overflow`,
             );
         }
+        await selectSection("Members");
+        await page.reload();
         await page
-          .getByRole("navigation", { name: "Organization navigation" })
-          .getByRole("button", { name: "Members", exact: true })
-          .click();
+          .getByRole("heading", { name: "Members", exact: true })
+          .waitFor();
         await page
           .getByRole("button", { name: "Invite Carbon", exact: true })
           .click();
@@ -224,9 +245,50 @@ async function main() {
           findings.push(`Invite suggestion mismatch: ${handle}`);
         await page.waitForTimeout(700);
         await page.screenshot({
-          path: `.screens/invite--${theme}-${width}.png`,
+          path: `.screens/invite-details--${theme}-${width}.png`,
           fullPage: false,
         });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Continue" })
+          .click();
+        await page
+          .getByRole("dialog")
+          .getByRole("checkbox", { name: "Design", exact: true })
+          .first()
+          .check();
+        await page.waitForTimeout(350);
+        await page.screenshot({
+          path: `.screens/invite-access--${theme}-${width}.png`,
+        });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Continue" })
+          .click();
+        await page
+          .getByRole("dialog")
+          .getByText("new-carbon@studio.example")
+          .waitFor();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Send invitation" })
+          .waitFor();
+        await page.waitForTimeout(350);
+        await page.screenshot({
+          path: `.screens/invite-review--${theme}-${width}.png`,
+        });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Back" })
+          .click();
+        if (
+          !(await page
+            .getByRole("dialog")
+            .getByRole("checkbox", { name: "Design", exact: true })
+            .first()
+            .isChecked())
+        )
+          findings.push(`Invite/${theme}/${width}: Back lost team selection`);
         await page.getByRole("button", { name: "Close dialog" }).click();
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         await page
@@ -282,6 +344,53 @@ async function main() {
           path: `.screens/invitation-account-switch--${theme}-${width}.png`,
           fullPage: true,
         });
+        personalView = true;
+        await page.goto(`${base}/`);
+        await page
+          .getByRole("button", { name: "Create an org", exact: true })
+          .first()
+          .click();
+        await page.getByLabel("Organization name").fill("Test Studio");
+        await page.waitForTimeout(350);
+        await page.screenshot({
+          path: `.screens/create-organization--${theme}-${width}.png`,
+        });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Continue" })
+          .click();
+        await page.getByText("test-studio is available").waitFor();
+        await page.waitForTimeout(350);
+        await page.screenshot({
+          path: `.screens/create-work-account--${theme}-${width}.png`,
+        });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Continue" })
+          .click();
+        await page
+          .getByRole("dialog")
+          .getByText("test-studio · permanent")
+          .waitFor();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Create organization" })
+          .waitFor();
+        await page.waitForTimeout(350);
+        await page.screenshot({
+          path: `.screens/create-review--${theme}-${width}.png`,
+        });
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Back" })
+          .click();
+        if (
+          (await page.getByLabel("Organization ID").inputValue()) !==
+          "test-studio"
+        )
+          findings.push(
+            `Create/${theme}/${width}: Back lost the organization ID`,
+          );
         await context.close();
       }
   } finally {
@@ -294,7 +403,7 @@ async function main() {
         kind: "visual fixture verification",
         widths: [1440, 390],
         themes: ["light", "dark"],
-        screens: 44,
+        screens: 64,
         findings,
       },
       null,
@@ -303,7 +412,7 @@ async function main() {
   );
   if (findings.length) throw new Error(findings.join("\n"));
   console.log(
-    "44 screenshots: desktop/mobile, light/dark. No page errors or horizontal overflow; invitation handle suggestion and mismatched-account guidance passed.",
+    "64 screenshots: desktop/mobile under both system themes. No page errors or horizontal overflow; guided forms retain state and account-switch guidance passed.",
   );
 }
 void main();

@@ -1,7 +1,19 @@
 {
-  "org_id": "qa-rec-e586cb8f",
-  "database": "organizations_recovery_e586cb8f",
+  "org_id": "qa-rec-60f86d44",
+  "database": "organizations_recovery_60f86d44",
   "checks": [
+    {
+      "check": "pending creation keeps its uploaded logo beyond draft expiry",
+      "passed": true
+    },
+    {
+      "check": "expired unused logo is pruned on restart",
+      "passed": true
+    },
+    {
+      "check": "creation recovery status identifies pending original operation",
+      "passed": true
+    },
     {
       "check": "half-created org ID remains unavailable after crash",
       "passed": true
@@ -12,6 +24,14 @@
     },
     {
       "check": "original operation recovers first ownership without duplicate work account",
+      "passed": true
+    },
+    {
+      "check": "recovered creation attaches the original sanitized logo",
+      "passed": true
+    },
+    {
+      "check": "creation recovery status confirms completion",
       "passed": true
     },
     {

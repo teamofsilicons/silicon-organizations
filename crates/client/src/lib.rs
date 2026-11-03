@@ -7,6 +7,8 @@ pub use silicon_organizations_core::{
     OwnerOffer, Team, TeamPermissions, Vote,
 };
 pub const DEFAULT_URL: &str = "https://organizations.teamofsilicons.com";
+/// Maximum original logo size accepted by the public upload API (2 MiB).
+pub const MAX_LOGO_BYTES: usize = 2 * 1024 * 1024;
 /// Product and API documentation distributed inside the Rust package.
 pub mod docs {
     pub const INDEX: &str = include_str!("../docs/index.md");
@@ -88,26 +90,7 @@ impl OrganizationsClient {
         if let Some(key) = key {
             r = r.header("Idempotency-Key", key);
         }
-        let r = r.send().await?;
-        let status = r.status();
-        let value: Value = r.json().await?;
-        if !status.is_success() {
-            let e = value.get("error").unwrap_or(&value);
-            let error = DomainError {
-                status: status.as_u16(),
-                code: e["code"].as_str().unwrap_or("request_failed").into(),
-                message: e["message"]
-                    .as_str()
-                    .unwrap_or("Organizations refused this request.")
-                    .into(),
-                hint: e["hint"]
-                    .as_str()
-                    .unwrap_or("Check your sign-in and current permissions.")
-                    .into(),
-            };
-            return Err(Error::Api(error));
-        }
-        Ok(value)
+        response(r.send().await?).await
     }
     pub async fn meta(&self) -> Result<Value> {
         self.request(Method::GET, "/v1/meta", None, None).await
@@ -168,6 +151,24 @@ impl OrganizationsClient {
     pub async fn create(&self, input: &Value, key: &str) -> Result<Value> {
         self.request(Method::POST, "/v1/orgs", Some(input), Some(key))
             .await
+    }
+    /// Upload a PNG, JPEG or WebP as a draft using the public raw-body API.
+    /// Pass the returned `id` as `logo_id` when creating or updating an organization.
+    /// Reuse this key and the same bytes to recover a lost upload response; keep a
+    /// separate stable key for the parent organization operation. The server fully
+    /// decodes, validates and sanitizes the image, and unattached drafts expire in 24h.
+    pub async fn upload_logo(&self, bytes: &[u8], key: &str) -> Result<Value> {
+        let content_type = logo_content_type(bytes)?;
+        let mut request = self
+            .http
+            .post(self.base.join("v1/logos")?)
+            .header("Content-Type", content_type)
+            .header("Idempotency-Key", key)
+            .body(bytes.to_vec());
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        response(request.send().await?).await
     }
     pub async fn organization(&self, org: &str) -> Result<Value> {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
@@ -267,6 +268,78 @@ impl OrganizationsClient {
         .await
     }
 }
+async fn response(response: reqwest::Response) -> Result<Value> {
+    let status = response.status();
+    let value: Value = response.json().await?;
+    if !status.is_success() {
+        let error = value.get("error").unwrap_or(&value);
+        return Err(Error::Api(DomainError {
+            status: status.as_u16(),
+            code: error["code"].as_str().unwrap_or("request_failed").into(),
+            message: error["message"]
+                .as_str()
+                .unwrap_or("Organizations refused this request.")
+                .into(),
+            hint: error["hint"]
+                .as_str()
+                .unwrap_or("Check your sign-in and current permissions.")
+                .into(),
+        }));
+    }
+    Ok(value)
+}
+fn logo_content_type(bytes: &[u8]) -> Result<&'static str> {
+    if bytes.len() > MAX_LOGO_BYTES {
+        return Err(Error::Api(DomainError::invalid(
+            "The logo must be 2 MB or smaller.",
+        )));
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Ok("image/jpeg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Ok("image/webp")
+    } else {
+        Err(Error::Api(DomainError::invalid(
+            "Choose a PNG, JPEG or WebP logo file. The file's contents must match its image type.",
+        )))
+    }
+}
 fn segment(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::{MAX_LOGO_BYTES, logo_content_type};
+
+    #[test]
+    fn logo_upload_uses_content_and_bounds_bytes_before_network() {
+        assert_eq!(
+            logo_content_type(b"\x89PNG\r\n\x1a\n").unwrap(),
+            "image/png"
+        );
+        assert_eq!(logo_content_type(b"\xff\xd8\xff").unwrap(), "image/jpeg");
+        assert_eq!(logo_content_type(b"RIFF1234WEBP").unwrap(), "image/webp");
+        for invalid in [
+            b"".as_slice(),
+            b"<svg/>",
+            b"GIF89a",
+            b"RIFF",
+            b"private-token",
+        ] {
+            let error = logo_content_type(invalid).unwrap_err().to_string();
+            assert!(error.contains("PNG, JPEG or WebP"));
+            assert!(!error.contains("private-token"));
+        }
+        let mut oversized = vec![0; MAX_LOGO_BYTES + 1];
+        oversized[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        assert!(
+            logo_content_type(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("2 MB")
+        );
+    }
 }

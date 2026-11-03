@@ -1,0 +1,9 @@
+{
+  "scope": "Real browser interaction with controlled synthetic API errors",
+  "checks": [
+    "503/pending: retains details/key across close/reload and resumes exactly once",
+    "503/none: retains details/key across close/reload and resumes exactly once",
+    "403/pending: retains details/key across close/reload and resumes exactly once",
+    "409/none: clears only server-confirmed unreserved failure"
+  ]
+}

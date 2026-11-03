@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useAction } from "@/lib/api";
+import { LogoUpload, type LogoValue } from "./logo-upload";
 import type { OrgDetail, TeamPermissions } from "@/lib/types";
 import {
   Button,
@@ -34,7 +35,13 @@ export function AccessSettings({ detail }: { detail: OrgDetail }) {
               .catch(() => {});
           }}
         >
-          <PolicyFields value={settings} onChange={setSettings} />
+          <PolicyFields
+            value={settings}
+            onChange={(value) => {
+              setSettings(value);
+              setSaved(false);
+            }}
+          />
           <Problem error={act.error} />
           {saved ? (
             <Alert tone="success" title="App access updated">
@@ -51,7 +58,11 @@ export function AccessSettings({ detail }: { detail: OrgDetail }) {
 }
 export function GeneralSettings({ detail }: { detail: OrgDetail }) {
   const [name, setName] = useState(detail.org.name);
-  const [logo, setLogo] = useState(detail.org.logo_url ?? "");
+  const [logo, setLogo] = useState<LogoValue>({
+    url: detail.org.logo_url ?? "",
+  });
+  const [uploading, setUploading] = useState(false);
+  const [logoRevision, setLogoRevision] = useState(0);
   const [permissions, setPermissions] = useState({
     ...detail.org.admin_team_permissions,
   });
@@ -75,9 +86,19 @@ export function GeneralSettings({ detail }: { detail: OrgDetail }) {
           onSubmit={(event) => {
             event.preventDefault();
             setSaved(false);
+            if (uploading || act.isPending) return;
             void act
-              .mutateAsync({ action: "update", name, logo_url: logo || null })
-              .then(() => setSaved(true))
+              .mutateAsync({
+                action: "update",
+                name,
+                ...(logo.id
+                  ? { logo_id: logo.id }
+                  : { logo_url: logo.url || null }),
+              })
+              .then(() => {
+                setSaved(true);
+                setLogoRevision((revision) => revision + 1);
+              })
               .catch(() => {});
           }}
         >
@@ -90,19 +111,29 @@ export function GeneralSettings({ detail }: { detail: OrgDetail }) {
           <Input
             label="Organization name"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setSaved(false);
+            }}
             required
             maxLength={100}
           />
-          <Input
-            label="Logo URL"
-            type="url"
+          <LogoUpload
+            key={logoRevision}
             value={logo}
-            onChange={(event) => setLogo(event.target.value)}
+            onChange={(value) => {
+              setLogo(value);
+              setSaved(false);
+            }}
+            onBusyChange={(busy) => {
+              setUploading(busy);
+              if (busy) setSaved(false);
+            }}
+            disabled={act.isPending}
           />
           <Problem error={act.error} />
           {saved ? <Alert tone="success" title="Settings saved" /> : null}
-          <Button type="submit" loading={act.isPending}>
+          <Button type="submit" loading={act.isPending} disabled={uploading}>
             Save identity
           </Button>
         </form>

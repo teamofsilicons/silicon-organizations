@@ -1,0 +1,16 @@
+{
+  "kind": "visual fixture verification",
+  "widths": [
+    1440,
+    390
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "screens": 64,
+  "findings": [],
+  "reference": "silicon-accounts web/blank-canvas@9dc658349ad764c97bc64ad55ba7e4fb9fe8c3e7",
+  "checked_at": "2026-11-03T21:48:36.399910+00:00",
+  "browser_acceptance": "Synthetic local organization: uploaded a PNG, removed and restored the preview, created the org, selected its work account, sent an invite, then saved and reloaded the logo in settings."
+}

@@ -1,0 +1,126 @@
+{
+  "org_id": "qa-logo-6f175790",
+  "checks": [
+    {
+      "check": "anonymous upload is rejected",
+      "passed": true
+    },
+    {
+      "check": "SVG rejected",
+      "passed": true
+    },
+    {
+      "check": "HTML disguised as PNG rejected",
+      "passed": true
+    },
+    {
+      "check": "MIME mismatch rejected",
+      "passed": true
+    },
+    {
+      "check": "animated PNG rejected",
+      "passed": true
+    },
+    {
+      "check": "body above 2 MB rejected",
+      "passed": true
+    },
+    {
+      "check": "dimension above 4096 rejected before decode",
+      "passed": true
+    },
+    {
+      "check": "pixel count above 4 million rejected before decode",
+      "passed": true
+    },
+    {
+      "check": "valid PNG uploads and is scaled to 512 pixels",
+      "passed": true
+    },
+    {
+      "check": "same upload key returns original image",
+      "passed": true
+    },
+    {
+      "check": "same key with different image is rejected",
+      "passed": true
+    },
+    {
+      "check": "public media serves sanitized PNG with nosniff",
+      "passed": true
+    },
+    {
+      "check": "original image metadata is stripped",
+      "passed": true
+    },
+    {
+      "check": "creation attaches owned uploaded logo",
+      "passed": true
+    },
+    {
+      "check": "creation status confirms original operation completed",
+      "passed": true
+    },
+    {
+      "check": "creation replay returns original work identity",
+      "passed": true
+    },
+    {
+      "check": "another organization cannot claim an attached logo",
+      "passed": true
+    },
+    {
+      "check": "invalid attachment does not reserve an org ID",
+      "passed": true
+    },
+    {
+      "check": "another identity cannot attach a private draft",
+      "passed": true
+    },
+    {
+      "check": "creation status does not reveal another actor's request",
+      "passed": true
+    },
+    {
+      "check": "regular member cannot upload logo",
+      "passed": true
+    },
+    {
+      "check": "regular member cannot change org logo",
+      "passed": true
+    },
+    {
+      "check": "regular member cannot reuse the same organization's attached logo",
+      "passed": true
+    },
+    {
+      "check": "denied attached-logo update creates no operation or reservation",
+      "passed": true
+    },
+    {
+      "check": "denied attached-logo update preserves org and media",
+      "passed": true
+    },
+    {
+      "check": "authorized invalid update is rejected before pinning a draft",
+      "passed": true
+    },
+    {
+      "check": "invalid update creates no org, audit or outbox side effects",
+      "passed": true
+    },
+    {
+      "check": "admin can replace logo",
+      "passed": true
+    },
+    {
+      "check": "replaced image is no longer served",
+      "passed": true
+    },
+    {
+      "check": "admin can remove logo",
+      "passed": true
+    }
+  ],
+  "scope": "Synthetic local Accounts and Organizations HTTP APIs"
+}

@@ -5,6 +5,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/auth/{kind}", post(auth))
         .route("/v1/me", get(me))
         .route("/v1/orgs", get(orgs).post(create))
+        .route("/v1/creations/status", get(creation_status))
         .route("/v1/orgs/availability/{org}", get(available))
         .route("/v1/orgs/{org}", get(show).patch(update))
         .route("/v1/orgs/{org}/actions", post(action))
@@ -173,6 +174,25 @@ async fn orgs(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Valu
     let a = actor(&app, &headers).await?;
     Ok(Json(home(&app, &a).await?))
 }
+async fn creation_status(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    let a = actor(&app, &headers).await?;
+    let key = query
+        .get("key")
+        .filter(|k| !k.is_empty() && k.len() <= 200)
+        .ok_or_else(|| DomainError::invalid("Supply the original creation key."))?;
+    let row: Option<(String,String)> = sqlx::query_as("SELECT r.org_id,o.status FROM operations o JOIN organization_reservations r ON r.operation_id=o.operation_id WHERE o.actor=$1 AND o.key=$2")
+        .bind(&a.account.uuid).bind(key).fetch_optional(&app.db).await?;
+    Ok(Json(match row {
+        Some((org_id, status)) => {
+            json!({"status":if status=="done" {"complete"} else {"pending"},"org_id":org_id})
+        }
+        None => json!({"status":"none"}),
+    }))
+}
 async fn available(State(app): State<App>, Path(org): Path<String>) -> ApiResult<Json<Value>> {
     let org = match handle(&org) {
         Ok(x) => x,
@@ -213,7 +233,21 @@ async fn create(
     let id = handle(field(&body, "org_id")?)?;
     let name = name(field(&body, "name")?)?;
     let h = handle(field(&body, "handle")?)?;
-    let logo = logo_url(body["logo_url"].as_str())?;
+    // Validate external URLs before reserving a permanent organization ID.
+    if body.get("logo_id").is_none() {
+        logo_url(body["logo_url"].as_str())?;
+    }
+    let mut tx = app.db.begin().await?;
+    if let Some(r) = lock_operation(&mut tx, &op.id).await? {
+        tx.commit().await?;
+        worker::drain_authority(&app, &op.id).await?;
+        let result = app.unseal(&r)?;
+        validate_creator_receipt(&app, &a, &result).await?;
+        return Ok(Json(result));
+    }
+    let logo = logos::resolve(&app, &mut tx, &a.account.uuid, &body, None, None, &op.id)
+        .await?
+        .flatten();
     sqlx::query("INSERT INTO organization_reservations(org_id,operation_id,creator_uuid,created_at) SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM organizations WHERE org_id=$1) ON CONFLICT(org_id) DO NOTHING").bind(&id).bind(&op.id).bind(&a.account.uuid).bind(now()).execute(&app.db).await?;
     let reservation: Option<(String, String)> = sqlx::query_as(
         "SELECT operation_id,creator_uuid FROM organization_reservations WHERE org_id=$1",
@@ -227,14 +261,6 @@ async fn create(
     {
         return Err(DomainError::conflict("This org ID is already in use or reserved by a pending creation. Resume a pending creation with its original idempotency key.").into());
     }
-    let mut tx = app.db.begin().await?;
-    if let Some(r) = lock_operation(&mut tx, &op.id).await? {
-        tx.commit().await?;
-        worker::drain_authority(&app, &op.id).await?;
-        let result = app.unseal(&r)?;
-        validate_creator_receipt(&app, &a, &result).await?;
-        return Ok(Json(result));
-    }
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("org:{id}"))
         .execute(&mut *tx)
@@ -247,6 +273,7 @@ async fn create(
     if exists {
         return Err(DomainError::conflict("This org ID is already in use.").into());
     }
+    logos::reserve(&app, &body, &op.id).await?;
     let mut org = Organization::new(id.clone(), name.clone(), logo.clone(), now());
     app.app()
         .organization_upsert(
@@ -282,6 +309,7 @@ async fn create(
     .bind(now())
     .execute(&mut *tx)
     .await?;
+    logos::attach(&app, &mut tx, &org).await?;
     let mut outcome = Outcome::default();
     outcome.event(
         "org.created",
@@ -334,6 +362,19 @@ async fn action(
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
     let org_id = handle(&org_id)?;
+    let action = field(&body, "action")?;
+    // Reject unauthorized updates before creating durable operation metadata.
+    // Recheck after locking the org below because roles can change meanwhile.
+    if action == "update"
+        && !load(&app, &org_id)
+            .await?
+            .capabilities(&a.account.uuid)
+            .admin
+    {
+        return Err(
+            DomainError::forbidden("Only owners and admins can change the organization.").into(),
+        );
+    }
     let key = key(&headers)?;
     let op = operation(
         &app,
@@ -359,7 +400,30 @@ async fn action(
     }
     let mut org = locked(&mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
-    let action = field(&body, "action")?;
+    let resolved_logo = if action == "update" {
+        if !org.capabilities(&a.account.uuid).admin {
+            return Err(DomainError::forbidden(
+                "Only owners and admins can change the organization.",
+            )
+            .into());
+        }
+        logos::resolve(
+            &app,
+            &mut tx,
+            &a.account.uuid,
+            &body,
+            Some(&org_id),
+            org.logo_url.as_deref(),
+            &op.id,
+        )
+        .await?
+    } else {
+        None
+    };
+    let mut domain_body = body.clone();
+    if resolved_logo.is_some() {
+        domain_body.as_object_mut().unwrap().remove("logo_url");
+    }
     let mut out = match action {
         "silicon_create" => create_silicon(&app, &mut org, &a, &body, &op.id).await?,
         "member_rename" | "silicon_rotate" | "silicon_update" | "silicon_link" => {
@@ -469,7 +533,7 @@ async fn action(
             org.version += 1;
             out
         }
-        _ => apply_action(&mut org, &a.account.uuid, &body, &op.id, now())?,
+        _ => apply_action(&mut org, &a.account.uuid, &domain_body, &op.id, now())?,
     };
     if matches!(action, "invite" | "invite_resend") {
         let id = out.response["invite"]
@@ -556,6 +620,14 @@ async fn action(
             .await?;
     }
     if action == "update" {
+        if let Some(logo) = resolved_logo {
+            org.logo_url = logo;
+            if let Some(event) = out.events.last_mut() {
+                event.data["logo_url"] = json!(org.logo_url);
+            }
+        }
+        logos::reserve(&app, &body, &op.id).await?;
+        logos::attach(&app, &mut tx, &org).await?;
         app.app()
             .organization_upsert(
                 &org_id,

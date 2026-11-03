@@ -1,0 +1,13 @@
+{
+  "scope": "Real Chromium with synthetic Silicon creation response",
+  "checks": [
+    "synchronous double-submit sends one request",
+    "STK not persisted in browser storage",
+    "copy control copies exact key",
+    "close and Escape blocked until acknowledgment",
+    "footer visible at390x844 and390x360",
+    "beforeunload confirmation installed",
+    "reload resumes same operation and displays key",
+    "acknowledgment clears recovery request and navigates"
+  ]
+}

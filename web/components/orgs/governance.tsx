@@ -23,6 +23,7 @@ export function Governance({
   const [target, setTarget] = useState<Member | null>(null);
   const [alsoRemove, setAlsoRemove] = useState(true);
   const [offering, setOffering] = useState("");
+  const [offerNotice, setOfferNotice] = useState("");
   const [stepDown, setStepDown] = useState(false);
   const owners = detail.members.filter(
     (member) => member.owner && !member.removed_at,
@@ -90,7 +91,10 @@ export function Governance({
           <Select
             label="Member"
             value={offering}
-            onValueChange={setOffering}
+            onValueChange={(value) => {
+              setOffering(value);
+              setOfferNotice("");
+            }}
             options={detail.members
               .filter((member) => !member.owner && !member.removed_at)
               .map((member) => ({
@@ -102,14 +106,25 @@ export function Governance({
             variant="secondary"
             disabled={!offering || owners.length >= 10}
             loading={act.isPending}
-            onClick={() =>
-              void run({ action: "owner_offer", member: offering }).then(() =>
-                setOffering(""),
-              )
-            }
+            onClick={() => {
+              setOfferNotice("");
+              void run({ action: "owner_offer", member: offering }).then(
+                (result) => {
+                  if (result) {
+                    setOffering("");
+                    setOfferNotice("Ownership offer sent.");
+                  }
+                },
+              );
+            }}
           >
             Invite to become an owner
           </Button>
+          {offerNotice ? (
+            <p role="status" className="org-help">
+              {offerNotice}
+            </p>
+          ) : null}
           {owners.length >= 10 ? (
             <p>The organization already has ten owners.</p>
           ) : null}

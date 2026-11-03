@@ -10,8 +10,12 @@
     "typecheck": "pnpm build:docs && next typegen && tsc --noEmit",
     "lint": "eslint --max-warnings=0 .",
     "test": "tsx --test tests/*.test.ts",
+    "test:ux": "tsx scripts/test-onboarding.ts",
+    "test:recovery": "tsx scripts/creation-recovery.ts",
     "build:docs": "node scripts/build-docs.mjs",
-    "screens": "tsx scripts/screens.ts"
+    "screens": "tsx scripts/screens.ts",
+    "test:handoff": "tsx scripts/creation-handoff.ts",
+    "test:creation-layout": "tsx scripts/creation-layout.ts"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "1.2.21",

@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-11-03T21:36:28Z",
+  "environment": "isolated localhost Accounts8649 / Organizations8660; ephemeral forwarding proxy drops successful responses",
+  "organization": "qalog-2cd7d592",
+  "interface": "official CLI and Rust client, public APIs only",
+  "checks": [
+    "Lost upload response retains parent key and separate stable upload key",
+    "Changed file under the pending operation is rejected before organization creation",
+    "CLI create resumes the same uploaded logo and explicit-key replay returns the same work account",
+    "Lost parent update response recovers without replacing its logo or duplicating the action",
+    "Name-only CLI updates omit both logo fields and retain the uploaded logo",
+    "Unsupported files, oversized files and conflicting URL/file flags are rejected before requests",
+    "Existing HTTPS URL and clear-logo CLI behavior remains available"
+  ],
+  "passed": 7
+}

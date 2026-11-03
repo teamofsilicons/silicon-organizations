@@ -1,0 +1,93 @@
+.heading {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  outline: none;
+}
+.form,
+.content {
+  display: grid;
+  gap: var(--space-section);
+}
+.stepCount {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.review {
+  display: grid;
+  gap: 0;
+  border-block: 1px solid var(--border);
+}
+.review > div {
+  display: grid;
+  grid-template-columns: minmax(95px, 0.35fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.review > div span {
+  color: var(--text-secondary);
+}
+.review strong {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.review p {
+  margin: 0;
+  padding: 14px 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+@media (max-width: 420px) {
+  .review > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+/* Keep actions in their own row while the form content scrolls on compact screens. */
+@media (max-width: 560px), (max-height: 700px) {
+  :global([role="dialog"]):has(.form) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  :global([role="dialog"]):has(.form) > :first-child {
+    flex-shrink: 0;
+  }
+  :global([role="dialog"]) > :has(> .form) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: 0;
+  }
+  .content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 20px 24px;
+    scroll-padding-block: 16px;
+  }
+  .footer {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 14px 16px max(14px, env(safe-area-inset-bottom));
+    background: var(--surface-raised);
+  }
+}
+@media (max-width: 360px) {
+  .stepCount {
+    display: none;
+  }
+  .content {
+    padding-inline: 16px;
+  }
+}

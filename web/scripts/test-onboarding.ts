@@ -1,0 +1,235 @@
+/** Regression checks with intercepted fixture responses; no live mutations. */
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { chromium } from "@playwright/test";
+import { emptySettings } from "../lib/types";
+
+const base = process.env.SCREENS_BASE || "http://localhost:8661";
+const owner = {
+  uuid: "owner",
+  id: "c:alex.studio",
+  kind: "carbon",
+  display_name: "Alex",
+  org_id: "studio",
+  owner: true,
+  admin: false,
+  manage_admins: false,
+  settings: emptySettings,
+  joined_at: 1793720000,
+};
+const silicon = {
+  uuid: "silicon",
+  id: "si:existing.studio",
+  kind: "silicon",
+  display_name: "Existing Silicon",
+  org_id: "studio",
+  owner: false,
+  admin: false,
+  manage_admins: false,
+  settings: emptySettings,
+  joined_at: 1793720000,
+};
+const detail = {
+  org: {
+    org_id: "studio",
+    name: "Northstar Studio",
+    logo_url: null,
+    settings: emptySettings,
+    admin_team_permissions: {
+      enabled: true,
+      structure: true,
+      members: true,
+      admins: true,
+      settings: true,
+    },
+  },
+  members: [owner, silicon],
+  teams: [
+    {
+      id: "design",
+      name: "Design",
+      description: "",
+      members: ["owner"],
+      admins: ["owner"],
+      admin_team: false,
+      settings: emptySettings,
+    },
+  ],
+  invites: [],
+  owner_offers: [],
+  votes: [],
+  capabilities: {
+    owner: true,
+    admin: true,
+    manage_admins: true,
+    team_admins: ["design"],
+    team_structure: true,
+    team_members: true,
+    team_admins_manage: true,
+    team_settings: true,
+  },
+};
+
+async function main() {
+  await mkdir(".screens", { recursive: true });
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  const actions: Record<string, unknown>[] = [];
+  try {
+    await page.route("**/api/orgs/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.replace(
+        "/api/orgs",
+        "",
+      );
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        actions.push(body);
+        await route.fulfill({ json: { stk: "synthetic-local-test-stk" } });
+      } else if (path === "/me") {
+        await route.fulfill({
+          json: { account: owner, organizations: [detail.org], invites: [] },
+        });
+      } else {
+        await route.fulfill({ json: detail });
+      }
+    });
+    await page.goto(`${base}/?org=studio&section=members`);
+    await page
+      .getByRole("button", { name: "Create Silicon", exact: true })
+      .click();
+    let dialog = page.getByRole("dialog");
+    const displayName = dialog.getByLabel("Display name");
+    await displayName.fill("Research Bot");
+    assert.equal(
+      await dialog.getByLabel("Work handle").inputValue(),
+      "research_bot",
+    );
+    await dialog.getByLabel("Work handle").fill("custom_bot");
+    await displayName.fill("Research Assistant");
+    assert.equal(
+      await dialog.getByLabel("Work handle").inputValue(),
+      "custom_bot",
+    );
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog
+      .getByRole("checkbox", { name: "Design", exact: true })
+      .first()
+      .check();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByText("si:custom_bot.studio").waitFor();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    assert.equal(
+      await dialog
+        .getByRole("checkbox", { name: "Design", exact: true })
+        .first()
+        .isChecked(),
+      true,
+    );
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog
+      .getByRole("button", { name: "Create Silicon", exact: true })
+      .click();
+    await dialog.getByText("Save this STK now").waitFor();
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0]?.action, "silicon_create");
+    assert.equal(actions[0]?.handle, "custom_bot");
+    assert.deepEqual(actions[0]?.teams, ["design"]);
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await dialog.getByText(/select “I saved the STK”/).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          !window.dispatchEvent(
+            new Event("beforeunload", { cancelable: true }),
+          ),
+      ),
+      true,
+    );
+    await dialog.getByRole("button", { name: "I saved the STK" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "Existing Silicon" })
+      .getByRole("button", { name: "Manage" })
+      .click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
+    await dialog
+      .getByText(/current STK will stop working immediately/)
+      .waitFor();
+    assert.equal(
+      actions.length,
+      1,
+      "opening the confirmation must not rotate the credential",
+    );
+    await dialog.getByRole("button", { name: "Keep current STK" }).click();
+    assert.equal(actions.length, 1);
+    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
+    await dialog
+      .getByRole("button", { name: "Rotate and show new STK" })
+      .click();
+    await dialog.getByText("Save the new STK now").waitFor();
+    assert.equal(actions.length, 2);
+    assert.equal(actions[1]?.action, "silicon_rotate");
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await dialog.getByText(/select “I saved the STK”/).waitFor();
+    await dialog.getByRole("button", { name: "I saved the STK" }).click();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          !window.dispatchEvent(
+            new Event("beforeunload", { cancelable: true }),
+          ),
+      ),
+      false,
+    );
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page
+      .getByRole("button", { name: "Invite Carbon", exact: true })
+      .click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Email or c:id").fill("small-screen@example.test");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    const primary = dialog.getByRole("button", { name: "Send invitation" });
+    await primary.waitFor();
+    await page.waitForTimeout(250);
+    const buttonBox = await primary.boundingBox();
+    const dialogBox = await dialog.boundingBox();
+    assert(
+      buttonBox && dialogBox,
+      "the review action and dialog must be visible",
+    );
+    assert(
+      buttonBox.y >= dialogBox.y &&
+        buttonBox.y + buttonBox.height <= dialogBox.y + dialogBox.height + 1 &&
+        buttonBox.y + buttonBox.height <= 480,
+      "the review action must remain visible on a compact screen",
+    );
+    await page.screenshot({ path: ".screens/invite-review-320x480.png" });
+    const explanation = dialog.getByText(/The invitation will be emailed/);
+    await explanation.scrollIntoViewIfNeeded();
+    const explanationBox = await explanation.boundingBox();
+    const footerBox = await primary.boundingBox();
+    assert(
+      explanationBox &&
+        footerBox &&
+        explanationBox.y + explanationBox.height <= footerBox.y,
+      "the review text must scroll fully above the action row",
+    );
+    console.log(
+      "PASS guided setup, editable suggestions, review/back, explicit STK rotation, secret-loss guards and compact-screen action visibility",
+    );
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+}
+void main();

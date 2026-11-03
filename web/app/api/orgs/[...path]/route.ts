@@ -24,12 +24,15 @@ async function proxy(request: Request, context: Context) {
       { status: 403 },
     );
   try {
-    const token = await accessToken();
+    const publicLogo =
+      request.method === "GET" && path[0] === "logos" && path.length === 2;
+    const token = publicLogo ? null : await accessToken();
     const publicRead =
-      request.method === "GET" &&
-      (path[0] === "meta" ||
-        (path[0] === "invites" && path.length === 2) ||
-        (path[0] === "orgs" && path[1] === "availability"));
+      publicLogo ||
+      (request.method === "GET" &&
+        (path[0] === "meta" ||
+          (path[0] === "invites" && path.length === 2) ||
+          (path[0] === "orgs" && path[1] === "availability")));
     if (!token && !publicRead)
       return Response.json(
         { error: { code: "unauthenticated", message: "Sign in to continue." } },
@@ -46,14 +49,51 @@ async function proxy(request: Request, context: Context) {
       apiOrigin(),
     );
     url.search = new URL(request.url).search;
-    const body = ["GET", "HEAD"].includes(request.method)
-      ? undefined
-      : await request.arrayBuffer();
-    if (body && body.byteLength > 1024 * 1024)
+    const limit =
+      path[0] === "logos" && path.length === 1 ? 2 * 1024 * 1024 : 1024 * 1024;
+    const declaredLength = Number(request.headers.get("Content-Length") || "0");
+    if (declaredLength > limit)
       return Response.json(
-        { error: { message: "This request is too large." } },
+        {
+          error: {
+            code: "request_too_large",
+            message: "This upload is too large. Choose an image up to 2 MB.",
+          },
+        },
         { status: 413 },
       );
+    let body: ArrayBuffer | undefined;
+    if (!["GET", "HEAD"].includes(request.method) && request.body) {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > limit) {
+          await reader.cancel();
+          return Response.json(
+            {
+              error: {
+                code: "request_too_large",
+                message:
+                  "This request is too large. Logo images must be 2 MB or smaller.",
+              },
+            },
+            { status: 413 },
+          );
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      body = bytes.buffer;
+    }
     const response = await fetch(url, {
       method: request.method,
       headers,
@@ -67,6 +107,14 @@ async function proxy(request: Request, context: Context) {
       "Content-Type":
         response.headers.get("Content-Type") || "application/json",
     });
+    if (publicLogo) {
+      output.set(
+        "Cache-Control",
+        response.headers.get("Cache-Control") || "no-store",
+      );
+      output.set("X-Content-Type-Options", "nosniff");
+      output.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    }
     for (const name of ["Content-Disposition", "Retry-After", "X-Request-Id"]) {
       const value = response.headers.get(name);
       if (value) output.set(name, value);

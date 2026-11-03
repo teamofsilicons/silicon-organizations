@@ -39,7 +39,15 @@ pub async fn run(app: App) {
         }
     };
     let votes = async {
+        let mut last_logo_prune = 0;
         loop {
+            if now() - last_logo_prune >= 3600 {
+                if let Err(e) = logos::prune(&app).await {
+                    tracing::warn!(code=%e.0.code,"Unused logo cleanup will retry");
+                } else {
+                    last_logo_prune = now();
+                }
+            }
             if let Err(e) = expire_votes(&app).await {
                 tracing::warn!(code=%e.0.code,"Vote expiration will retry");
             }

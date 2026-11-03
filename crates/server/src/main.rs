@@ -17,6 +17,7 @@ use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
 use std::{collections::BTreeMap, sync::Arc};
 mod api;
+mod logos;
 mod worker;
 #[derive(Clone)]
 pub struct App {
@@ -437,6 +438,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/readyz", get(health))
         .route("/v1/meta", get(meta))
         .merge(api::routes())
+        .merge(logos::routes())
         .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
         .with_state(state);
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");

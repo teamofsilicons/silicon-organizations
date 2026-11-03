@@ -153,6 +153,7 @@ function TeamDetail({
   const [name, setName] = useState(team.name);
   const [description, setDescription] = useState(team.description ?? "");
   const [add, setAdd] = useState("");
+  const [memberNotice, setMemberNotice] = useState("");
   const [settings, setSettings] = useState({ ...team.settings });
   const [confirm, setConfirm] = useState(false);
   const act = useAction(`/orgs/${detail.org.org_id}/actions`);
@@ -252,7 +253,10 @@ function TeamDetail({
           <Select
             label="Add an org member"
             value={add}
-            onValueChange={setAdd}
+            onValueChange={(value) => {
+              setAdd(value);
+              setMemberNotice("");
+            }}
             options={detail.members
               .filter(
                 (member) =>
@@ -267,14 +271,25 @@ function TeamDetail({
             variant="secondary"
             disabled={!add}
             loading={act.isPending}
-            onClick={() =>
-              void run({ action: "team_member_add", member: add }).then(() =>
-                setAdd(""),
-              )
-            }
+            onClick={() => {
+              setMemberNotice("");
+              void run({ action: "team_member_add", member: add }).then(
+                (result) => {
+                  if (result) {
+                    setAdd("");
+                    setMemberNotice("Member added to the team.");
+                  }
+                },
+              );
+            }}
           >
             Add to team
           </Button>
+          {memberNotice ? (
+            <p role="status" className="org-help">
+              {memberNotice}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {canSettings ? (
