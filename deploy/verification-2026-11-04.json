@@ -1,6 +1,6 @@
 {
-  "verified_at_utc": "2026-11-03T22:53:47.703648+00:00",
-  "status": "host_installed_public_dns_pending",
+  "verified_at_utc": "2026-11-03T22:55:32.648622+00:00",
+  "status": "public_https_ready_end_to_end_pending",
   "source_revision": "ea9a3e6d4dad6167c07c70375caf1523673b92cb",
   "accounts_source_revision": "b95321b74e3f5598ff4f4a772fdda52ebeee4431",
   "workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/41732166985",
@@ -33,7 +33,19 @@
     "backup_s3_key": "backups/20261103T225259Z.dump",
     "backup_restored_to_separate_database": true,
     "restored_migrations": 5,
-    "restored_organizations": 0
+    "restored_organizations": 0,
+    "authoritative_dns_ipv4": "77.112.139.194",
+    "google_and_cloudflare_dns_match": true,
+    "verified_https_routes": {
+      "/": 200,
+      "/healthz": 200,
+      "/readyz": 200,
+      "/v1/meta": 200,
+      "/docs": 200,
+      "/api/orgs/me": 401
+    },
+    "tls_certificate_verified": true,
+    "tls_check_used_direct_ip_override": true
   },
   "ssm_commands": {
     "install": "d366c5a2-a3e2-4cfa-9f88-fa20dcc2554b",
@@ -42,10 +54,13 @@
     "backup_restore": "cb214f28-d9ae-4b84-a521-b53d72b68b9a"
   },
   "not_verified": [
-    "public DNS and HTTPS",
     "authenticated end-to-end sign-in and work-account selection",
     "real invitation and recipient delivery",
     "policy revocation",
     "Ting recipient enrollment and delivery"
+  ],
+  "notes": [
+    "Public HTTPS was checked against the authoritative IP with hostname and certificate validation; this Mac retained a negative DNS cache during verification.",
+    "Ting catalog registration is verified; recipient enrollment and delivery still require live tests."
   ]
 }
