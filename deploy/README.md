@@ -1,6 +1,6 @@
 # Deployment and distribution
 
-No production deployment is recorded yet. Use the [acceptance evidence](../docs/acceptance.md) to assess readiness; source compilation alone does not prove cross-service compatibility.
+The production stack is provisioned in AWS us-east-2, but provisioning alone does not mean the application is live. Use the [acceptance evidence](../docs/acceptance.md) to assess readiness; source compilation alone does not prove cross-service compatibility.
 
 ## Service configuration
 
@@ -30,3 +30,17 @@ The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and
 Silicon Apps requires at least Linux x86_64, Windows x86_64 and macOS ARM64 for a normal release. Register the app and upload the verified immutable archives through the current Silicon Apps publishing flow. Retain the source commits, target execution evidence, checksums and release receipts. Do not mark a target tested merely because it compiled on another host.
 
 The installed command is `silicon-organizations`. Users install and update through `silicon-apps install silicon-organizations`; Organizations must not provide its own updater. Publish the client crate and its core dependency in dependency order when releasing the Rust package, after package verification passes.
+
+## Dedicated production host
+
+`stack.json` provisions an ARM64 EC2 host and elastic IP, encrypted retained root disk, SSM-only administration, HTTP/HTTPS ingress, an encrypted versioned private backup/release bucket, and a role scoped to this service's runtime secret and bucket. Backups expire after 30 days. PostgreSQL and both application processes bind to loopback. The current stack is `silicon-organizations-production` in `us-east-2`; never put secret values in command arguments, logs or source control.
+
+The `production-package.yml` workflow builds an ARM64 Linux release from a committed Organizations revision and a specified full Accounts commit. Its API targets glibc 2.34, and its Next.js standalone bundle is built on Linux. It downloads official Node and Caddy releases and checks their upstream digests. `package.py` requires a clean checkout and creates an archive and SHA-256 receipt.
+
+The root-only `install.py` verifies the archive hash and source revision, fetches the private runtime secret from Secrets Manager, backs up the database before starting the migrated API, installs restricted systemd services and Caddy, and configures hourly PostgreSQL backups. An exclusive lock prevents concurrent installs. If readiness fails, the installer restores the previous release only when migration history is unchanged; otherwise it stops services for a schema-aware recovery. Inspect the schema before any manual rollback. Local installer tests run with `python3 -m unittest deploy/test_install.py`.
+
+The provisioned stack's instance is `i-009f2243b3b086b68`, public IP `77.112.139.194`, and bucket is `silicon-organizations-production-backups-r72bmcjvcksr`. Its runtime secret is `silicon-organizations/production/runtime`; the private JSON must contain `ORGANIZATIONS_APP_SECRET`, `ORGANIZATIONS_DATABASE_URL` for the dedicated loopback `organizations` role/database, and `ORGANIZATIONS_SESSION_KEY` containing 32 random bytes encoded as base64url. Preserve the session key and `/var/lib/organizations-web/sessions` across releases. The instance role can read only that secret and the bucket's release objects, and can write only its backup objects.
+
+For an installation, obtain the workflow artifact for the exact committed revision and verify its SHA-256 receipt locally. Upload the immutable archive to the stack bucket's `releases/` prefix. Using SSM, download it to the host and verify the receipt **before** extracting its installer. Run the extracted installer as root with `--archive` pointing to the downloaded archive, `--sha256` set to the verified digest, `--revision` set to the full Organizations commit, `--secret` set to the runtime secret name or ARN, `--bucket` to the bucket above, and `--region us-east-2`. The secret value is fetched directly on the host, not passed through SSM. Verify the host's API binary with `ldd` before starting it; Amazon Linux 2023 provides glibc 2.34.
+
+Before public cutover, confirm local API and web readiness, HTTPS certificate issuance, public routing and sign-in with the deployed Accounts bridge. Exercise an invitation, real recipient delivery, a work-account selection, policy revocation and notification delivery; distinguish tests that use real providers from synthetic local checks. The backup timer is hourly; local dumps are removed after three days and private bucket backups expire after 30 days. Verify a backup by restoring it to a separate database, never over the active database. If a migration changed the schema or the prior release is incompatible, leave writers stopped, inspect the pre-deploy dump and schema, and plan recovery without overwriting newer identity or organization data.

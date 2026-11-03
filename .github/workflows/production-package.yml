@@ -1,0 +1,83 @@
+name: Build Organizations production package
+
+on:
+  workflow_dispatch:
+    inputs:
+      accounts_ref:
+        description: Full Accounts commit containing the Organizations bridge
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: silicon-organizations
+      - uses: actions/checkout@v4
+        with:
+          repository: teamofsilicons/silicon-accounts
+          ref: ${{ inputs.accounts_ref }}
+          path: silicon-accounts
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.98.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: pnpm
+          cache-dependency-path: silicon-organizations/web/pnpm-lock.yaml
+      - name: Install the pinned glibc-compatible Rust linker
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig-venv"
+          "$RUNNER_TEMP/zig-venv/bin/pip" install ziglang==0.13.0
+          echo "$RUNNER_TEMP/zig-venv/lib/python3.12/site-packages/ziglang" >> "$GITHUB_PATH"
+          cargo install cargo-zigbuild --version 0.23.4 --locked
+      - name: Build API and site on ARM64 Linux
+        working-directory: silicon-organizations
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          cargo zigbuild --locked --release --target aarch64-unknown-linux-gnu.2.34 -p silicon-organizations-server --bin organizations-api
+          cd web
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Fetch and verify official Node and Caddy releases
+        working-directory: silicon-organizations
+        run: |
+          mkdir -p .dev/production
+          cd .dev/production
+          curl --fail --location --silent --show-error --remote-name https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-arm64.tar.xz
+          curl --fail --location --silent --show-error --remote-name https://nodejs.org/dist/v24.21.0/SHASUMS256.txt
+          grep ' node-v24.21.0-linux-arm64.tar.xz$' SHASUMS256.txt | sha256sum -c -
+          curl --fail --location --silent --show-error --remote-name https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_linux_arm64.tar.gz
+          curl --fail --location --silent --show-error --remote-name https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_checksums.txt
+          grep ' caddy_2.11.7_linux_arm64.tar.gz$' caddy_2.11.7_checksums.txt | sha512sum -c -
+      - name: Package committed source
+        working-directory: silicon-organizations
+        env:
+          ORGANIZATIONS_NODE_ARCHIVE: .dev/production/node-v24.21.0-linux-arm64.tar.xz
+          ORGANIZATIONS_CADDY_ARCHIVE: .dev/production/caddy_2.11.7_linux_arm64.tar.gz
+        run: |
+          python3 deploy/package.py
+          file target/aarch64-unknown-linux-gnu/release/organizations-api
+          ldd target/aarch64-unknown-linux-gnu/release/organizations-api
+          maximum=$(strings target/aarch64-unknown-linux-gnu/release/organizations-api | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1)
+          test "$(printf '%s\n' "$maximum" GLIBC_2.34 | sort -V | tail -1)" = GLIBC_2.34
+      - uses: actions/upload-artifact@v4
+        with:
+          name: organizations-production-${{ github.sha }}
+          path: |
+            silicon-organizations/.dev/production/${{ github.sha }}.tar.gz
+            silicon-organizations/.dev/production/release.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: true
