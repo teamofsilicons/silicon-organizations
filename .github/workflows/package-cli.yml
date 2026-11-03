@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       accounts_ref:
-        description: Accounts commit containing the Organizations service bridge
+        description: Full 40-character Accounts commit containing the Organizations service bridge
         required: true
         type: string
 

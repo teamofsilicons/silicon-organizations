@@ -39,7 +39,7 @@ def verify(binary, version):
         env.update({"SILICON_HOME": home, "ORGANIZATIONS_URL": "http://127.0.0.1:1"})
         results = {}
         for command in [["--version"], ["--help"], ["accounts", "--json"], ["login", "status", "--json"], ["docs", "guide"]]:
-            result = subprocess.run([str(binary), *command], env=env, text=True,
+            result = subprocess.run([str(binary), *command], env=env, text=True, encoding="utf-8",
                 capture_output=True, check=True, timeout=15)
             results[" ".join(command)] = result.stdout
         if version not in results["--version"]:
