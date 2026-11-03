@@ -21,6 +21,7 @@ export function ActionLink({
   return (
     <a
       {...props}
+      data-variant={variant}
       className={[
         buttonStyles.button,
         buttonStyles[variant],

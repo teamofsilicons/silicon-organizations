@@ -15,7 +15,8 @@
     "build:docs": "node scripts/build-docs.mjs",
     "screens": "tsx scripts/screens.ts",
     "test:handoff": "tsx scripts/creation-handoff.ts",
-    "test:creation-layout": "tsx scripts/creation-layout.ts"
+    "test:creation-layout": "tsx scripts/creation-layout.ts",
+    "test:creation-intent": "tsx scripts/creation-intent.ts"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "1.2.21",

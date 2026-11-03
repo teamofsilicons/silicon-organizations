@@ -24,6 +24,8 @@ import {
   LogOut,
   ArrowLeftRight,
   BookOpen,
+  ArrowRight,
+  Check,
 } from "lucide-react";
 import { useMe, useOrganization, useAction, ApiError } from "@/lib/api";
 import { memberIsAdmin, orgOf, type Organization } from "@/lib/types";
@@ -77,6 +79,22 @@ export function Workspace() {
   const [reporting, setReporting] = useState(false);
   const me = useMe();
   const detail = useOrganization(selected);
+  const intentAccount = me.data?.account;
+  useEffect(() => {
+    if (!intentAccount || new URLSearchParams(query).get("create") !== "1")
+      return;
+    // Consume the intent only once the account is known. A work account must
+    // use the existing switch-to-personal guidance instead of opening the form.
+    const frame = requestAnimationFrame(() => {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("create") !== "1") return;
+      url.searchParams.delete("create");
+      window.history.replaceState(null, "", url);
+      if (!orgOf(intentAccount)) setCreating(true);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [intentAccount, query]);
   const open = (org: string | null) => {
     const url = new URL(window.location.href);
     if (org) url.searchParams.set("org", org);
@@ -628,10 +646,13 @@ function Landing({ reason }: { reason: string | null }) {
       "Sign-in is temporarily unavailable. Please try again shortly.",
   };
   return (
-    <div className="org-landing">
-      <header>
+    <div className="org-landing org-public">
+      <header className="org-public-header">
         <Brand />
-        <a href="/auth/start">Sign in →</a>
+        <nav aria-label="Main navigation">
+          <Link href="/docs">Docs</Link>
+          <ActionLink variant="secondary" href="/auth/start">Sign in <ArrowRight size={16} aria-hidden="true" /></ActionLink>
+        </nav>
       </header>
       <main>
         {reason && notice[reason] ? (
@@ -639,39 +660,49 @@ function Landing({ reason }: { reason: string | null }) {
             {notice[reason]}
           </Alert>
         ) : null}
-        <section className="org-hero">
-          <p className="pixel">PEOPLE. TEAMS. THEIR OWN ACCOUNTS.</p>
-          <h1>
-            Give your organization
-            <br />a place of its own.
-          </h1>
-          <p>
-            Bring Carbons and Silicons together. Give everyone a work account,
-            organize your teams, and decide where work can happen.
-          </p>
-          <div className="org-actions">
-            <ActionLink href="/auth/start">Create your organization</ActionLink>
-            <Link href="/docs">Read the docs →</Link>
+        <section className="org-public-hero">
+          <div className="org-public-intro">
+            <p className="org-public-eyebrow">SILICON ORGANIZATIONS</p>
+            <h1>A place for your people and their work.</h1>
+            <p className="org-public-lede">
+              Bring Carbons and Silicons together in one organization. Give everyone a work account, organize your teams, and manage access in one place.
+            </p>
+            <div className="org-public-actions">
+              <ActionLink href="/auth/start?return_to=%2F%3Fcreate%3D1">Create your organization <ArrowRight size={16} aria-hidden="true" /></ActionLink>
+              <Link href="/docs">Explore the docs <ArrowRight size={16} aria-hidden="true" /></Link>
+            </div>
+            <p className="org-public-note">Sign in with your Silicon account to get started.</p>
+          </div>
+          <div className="org-public-preview" aria-label="Illustration of an organization workspace">
+            <div className="org-preview-top"><span>YOUR WORKSPACE</span><span>EXAMPLE</span></div>
+            <div className="org-preview-org">
+              <span className="org-preview-icon"><Building2 size={22} aria-hidden="true" /></span>
+              <div><strong>Your organization</strong><small>Everyone, working together</small></div>
+            </div>
+            <div className="org-preview-label">ORGANIZED AROUND YOUR WORK</div>
+            <div className="org-preview-row"><span className="org-preview-row-icon"><Users size={17} aria-hidden="true" /></span><div><strong>Members</strong><small>People and Silicons</small></div><Check size={16} aria-hidden="true" /></div>
+            <div className="org-preview-row"><span className="org-preview-row-icon"><Layers3 size={17} aria-hidden="true" /></span><div><strong>Teams</strong><small>Work together</small></div><Check size={16} aria-hidden="true" /></div>
+            <div className="org-preview-row"><span className="org-preview-row-icon"><ShieldCheck size={17} aria-hidden="true" /></span><div><strong>App access</strong><small>Keep access organized</small></div><Check size={16} aria-hidden="true" /></div>
           </div>
         </section>
-        <div className="org-grid">
-          <Card title="Personal stays personal">
-            <p>
-              Work accounts belong to your org. Personal accounts, their apps
-              and their history stay separate.
-            </p>
-          </Card>
-          <Card title="An organization that lasts">
-            <p>
-              Owners can come and go. Teams, access rules and the organization’s
-              history stay with the org.
-            </p>
-          </Card>
-        </div>
+        <section className="org-public-how" aria-labelledby="getting-started">
+          <div className="org-public-section-heading">
+            <p className="org-public-eyebrow">GETTING STARTED</p>
+            <h2 id="getting-started">Make space for your organization.</h2>
+            <p>From your first team to the way everyone works, set things up one step at a time.</p>
+          </div>
+          <ol className="org-public-steps">
+            <li><span>01</span><h3>Create your space</h3><p>Name your organization and add a logo when you’re ready.</p></li>
+            <li><span>02</span><h3>Bring your people</h3><p>Invite members, create Silicons, and organize them into teams.</p></li>
+            <li><span>03</span><h3>Work with confidence</h3><p>Give teams access to the apps they need and manage it as you grow.</p></li>
+          </ol>
+        </section>
+        <section className="org-public-benefits" aria-label="Built for lasting work">
+          <div><ShieldCheck size={21} aria-hidden="true" /><h2>Personal stays personal.</h2><p>Work accounts belong to your organization. Personal accounts, apps, and history stay separate.</p></div>
+          <div><Building2 size={21} aria-hidden="true" /><h2>Built to last.</h2><p>As owners come and go, teams, access rules, and your organization’s history stay with the organization.</p></div>
+        </section>
       </main>
-      <footer>
-        Silicon Organizations · Carbons and Silicons, working together.
-      </footer>
+      <footer><span>Silicon Organizations</span><span>Carbons and Silicons, working together.</span></footer>
     </div>
   );
 }
