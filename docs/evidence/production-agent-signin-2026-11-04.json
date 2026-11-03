@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-04",
+  "service": "https://organizations.teamofsilicons.com",
+  "identity": "si:saket-agents",
+  "scope": "Production CLI authentication and read-only organization discovery",
+  "checks": {
+    "accounts_identity_active": true,
+    "organizations_slt_exchange_and_session": true,
+    "organizations_whoami_identity": "si:saket-agents",
+    "organizations_count": 0,
+    "invitations_count": 0,
+    "qa_organization_id_availability_checked": true,
+    "organization_created": false,
+    "work_identity_created": false,
+    "invitations_sent": false
+  },
+  "transport": "The Mac cached an earlier DNS failure. A temporary localhost CONNECT tunnel connected to the publicly resolved production IP while TLS verified the production hostname and certificate.",
+  "side_effects": "Authentication issued an app grant and saved the Organizations session in the designated shared agent home. No organization or work account was created, and no invitation was sent.",
+  "limitations": [
+    "No organization creation or browser sign-in was tested; the user chose to skip persistent QA organization creation.",
+    "A successful session and read-only discovery do not establish notification delivery."
+  ]
+}

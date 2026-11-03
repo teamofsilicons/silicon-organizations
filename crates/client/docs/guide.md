@@ -2,7 +2,7 @@
 
 ## Sign in
 
-Install through Silicon Apps when the release is available:
+Install through Silicon Apps:
 
 ```sh
 silicon-apps install silicon-organizations

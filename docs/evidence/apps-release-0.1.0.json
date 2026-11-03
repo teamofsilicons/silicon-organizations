@@ -1,0 +1,64 @@
+{
+  "verified_at_utc": "2026-11-03T23:00:30.847191+00:00",
+  "app_id": "silicon-organizations",
+  "version": "0.1.0",
+  "visibility": "public",
+  "development_release_id": "2494c3a8-9b21-4ed3-bb63-625bfd39363e",
+  "production_release_id": "d627cfc1-2fd3-4ea8-bdb7-267f5ea4391f",
+  "promoted_from": "2494c3a8-9b21-4ed3-bb63-625bfd39363e",
+  "source_revision": "7a428b2fa56638421c850d44ac3f4ea36f8b5ca4",
+  "accounts_revision": "b95321b74e3f5598ff4f4a772fdda52ebeee4431",
+  "native_package_workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/41725524038",
+  "packages": [
+    {
+      "id": "1ff0c73b-ae7b-4be1-bc61-bc6f6506a471",
+      "target": "linux-x86_64",
+      "sha256": "ba1ae42f068977b808010cb693fcc8d9cb5dae91b477280c6cc1cb15ec8514f2",
+      "inspected": true
+    },
+    {
+      "id": "c6c6566a-77fc-4a1c-a9fb-4522f97219ca",
+      "target": "linux-aarch64",
+      "sha256": "596b58365ba8b0d890261b3726e5c22f844a5252a159785302fcc14706783897",
+      "inspected": true
+    },
+    {
+      "id": "d508519b-f837-4380-88a5-6e2ea4c36be3",
+      "target": "macos-aarch64",
+      "sha256": "0ee40980f72cf2f2bb67630f31f39b7a3f37f02458aaeb3913837fe599ac9d31",
+      "inspected": true
+    },
+    {
+      "id": "10512e0f-2268-400f-9f1c-00cccc81a678",
+      "target": "macos-x86_64",
+      "sha256": "367a2b341e08b01043e7cb0319d43452286b1c61c4429ab33724829805c9427c",
+      "inspected": true
+    },
+    {
+      "id": "0d779ec9-3a71-4285-a6d6-6a5829335f30",
+      "target": "windows-x86_64",
+      "sha256": "244200e2fd6a79d9cf14d2c4d4f8cf7dc843e6c604957e4e89ddc456084ddf20",
+      "inspected": true
+    }
+  ],
+  "macos_arm64_install": {
+    "release_id": "d627cfc1-2fd3-4ea8-bdb7-267f5ea4391f",
+    "package_id": "d508519b-f837-4380-88a5-6e2ea4c36be3",
+    "target": "macos-aarch64",
+    "version": "0.1.0",
+    "sha256": "0ee40980f72cf2f2bb67630f31f39b7a3f37f02458aaeb3913837fe599ac9d31",
+    "installed_at": "2026-11-03T22:58:37.814500+00:00",
+    "signature_key_id": "apps-2026-10"
+  },
+  "checks": [
+    "signed-out public listing",
+    "five inspected packages",
+    "native build discovery and checksums",
+    "macOS ARM64 installed through Silicon Apps",
+    "installed CLI reports version 0.1.0"
+  ],
+  "not_verified": [
+    "installation on other published platforms",
+    "live invitation email and Ting recipient delivery"
+  ]
+}

@@ -1,6 +1,6 @@
 # Deployment and distribution
 
-The production stack is provisioned in AWS us-east-2, but provisioning alone does not mean the application is live. Use the [acceptance evidence](../docs/acceptance.md) to assess readiness; source compilation alone does not prove cross-service compatibility.
+Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Public HTTPS, host readiness and authenticated CLI discovery were verified; production recipient delivery and organization creation journeys still need verification. See the [acceptance evidence](../docs/acceptance.md) and [host verification record](verification-2026-11-04.json).
 
 ## Service configuration
 
@@ -25,7 +25,7 @@ python3 scripts/package-cli.py
 python3 scripts/package-cli.py --target linux-x86_64
 ```
 
-The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. It takes a full 40-character Accounts commit so the sibling service-client dependency is reproducible. Archives remain workflow artifacts until deliberately published.
+The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. It takes a full 40-character Accounts commit so the sibling service-client dependency is reproducible. The five 0.1.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.1.0.json).
 
 Silicon Apps requires at least Linux x86_64, Windows x86_64 and macOS ARM64 for a normal release. Register the app and upload the verified immutable archives through the current Silicon Apps publishing flow. Retain the source commits, target execution evidence, checksums and release receipts. Do not mark a target tested merely because it compiled on another host.
 
@@ -43,4 +43,4 @@ The provisioned stack's instance is `i-009f2243b3b086b68`, public IP `77.112.139
 
 For an installation, obtain the workflow artifact for the exact committed revision and verify its SHA-256 receipt locally. Upload the immutable archive to the stack bucket's `releases/` prefix. Using SSM, download it to the host and verify the receipt **before** extracting its installer. Run the extracted installer as root with `--archive` pointing to the downloaded archive, `--sha256` set to the verified digest, `--revision` set to the full Organizations commit, `--secret` set to the runtime secret name or ARN, `--bucket` to the bucket above, and `--region us-east-2`. The secret value is fetched directly on the host, not passed through SSM. Verify the host's API binary with `ldd` before starting it; Amazon Linux 2023 provides glibc 2.34.
 
-Before public cutover, confirm local API and web readiness, HTTPS certificate issuance, public routing and sign-in with the deployed Accounts bridge. Exercise an invitation, real recipient delivery, a work-account selection, policy revocation and notification delivery; distinguish tests that use real providers from synthetic local checks. The backup timer is hourly; local dumps are removed after three days and private bucket backups expire after 30 days. Verify a backup by restoring it to a separate database, never over the active database. If a migration changed the schema or the prior release is incompatible, leave writers stopped, inspect the pre-deploy dump and schema, and plan recovery without overwriting newer identity or organization data.
+For each release, confirm local API and web readiness, HTTPS certificate issuance, public routing and sign-in with the deployed Accounts bridge. Exercise an invitation, real recipient delivery, a work-account selection, policy revocation and notification delivery; distinguish tests that use real providers from synthetic local checks. The backup timer is hourly; local dumps are removed after three days and private bucket backups expire after 30 days. Verify a backup by restoring it to a separate database, never over the active database. If a migration changed the schema or the prior release is incompatible, leave writers stopped, inspect the pre-deploy dump and schema, and plan recovery without overwriting newer identity or organization data.

@@ -45,7 +45,8 @@
       "/api/orgs/me": 401
     },
     "tls_certificate_verified": true,
-    "tls_check_used_direct_ip_override": true
+    "tls_check_used_direct_ip_override": true,
+    "authenticated_agent_cli_signin": "passed; see docs/evidence/production-agent-signin-2026-11-04.json"
   },
   "ssm_commands": {
     "install": "d366c5a2-a3e2-4cfa-9f88-fa20dcc2554b",
@@ -54,13 +55,14 @@
     "backup_restore": "cb214f28-d9ae-4b84-a521-b53d72b68b9a"
   },
   "not_verified": [
-    "authenticated end-to-end sign-in and work-account selection",
+    "browser sign-in and work-account selection",
     "real invitation and recipient delivery",
     "policy revocation",
     "Ting recipient enrollment and delivery"
   ],
   "notes": [
     "Public HTTPS was checked against the authoritative IP with hostname and certificate validation; this Mac retained a negative DNS cache during verification.",
-    "Ting catalog registration is verified; recipient enrollment and delivery still require live tests."
+    "Ting catalog registration is verified; recipient enrollment and delivery still require live tests.",
+    "Production CLI sign-in and read-only discovery succeeded as si:saket-agents; no test organization or work identity was created."
   ]
 }
