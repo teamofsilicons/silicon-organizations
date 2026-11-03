@@ -1,0 +1,7 @@
+node_modules/
+.next*/
+.sessions/
+.env*.local
+.screens/
+*.tsbuildinfo
+lib/generated/
