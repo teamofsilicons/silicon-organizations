@@ -1,0 +1,108 @@
+{
+  "verified_at_utc": "2026-11-10T13:42:09.124914+00:00",
+  "version": "0.2.0",
+  "app_id": "silicon-organizations",
+  "source_revision": "f4a43799de986c113dac7377224ac24db0fd97b6",
+  "accounts_revision": "b9da1f0935c00afb757b569c8993c42276147c64",
+  "native_package_workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/42819946965",
+  "development_release_id": "0d7b06ef-c175-416a-9b87-0c3f298178dc",
+  "production_release_id": "b9070b14-9e30-4e96-8079-eb9f7d941b59",
+  "public_catalogue": {
+    "app_id": "silicon-organizations",
+    "channel": "production",
+    "created_at": "2026-11-10T13:38:29.601486887+00:00",
+    "id": "b9070b14-9e30-4e96-8079-eb9f7d941b59",
+    "notes": "Ting receiver sessions for live organization views; browser and CLI reconnection, scoped refreshes, and Ting 0.4 notifications.",
+    "package_ids": [
+      "5de2b186-8222-40e8-999a-afc2052179ef",
+      "851d9326-fc51-45ad-89aa-ee6d63909b9d",
+      "e4163062-16d4-4477-b3ad-ee8e583ff2f7",
+      "c28fd6b6-2da9-47f8-b7a6-0412490c04e9",
+      "0e393859-db93-48ca-b1c2-fbb2a28e4317"
+    ],
+    "promoted_from": "0d7b06ef-c175-416a-9b87-0c3f298178dc",
+    "signatures": {
+      "0e393859-db93-48ca-b1c2-fbb2a28e4317": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "UKPGBubZ+zgpbO4eZNL0PoCbRSa2iESflbSB8X73OPPTfZdKd0hzs4xJsS6KwOXgfEjOh8pOs7iXiXoC/qOPCg==",
+        "signed_at": "2026-11-10T13:38:29.601973485+00:00"
+      },
+      "5de2b186-8222-40e8-999a-afc2052179ef": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "e4KwQ3bT+2v74MJBnXRWrkabkCg7SjJEzV+I/7pk32NEfW2p4Nbc9azslneqlr2EqBZi+YikpWjvuSyv78POCg==",
+        "signed_at": "2026-11-10T13:38:29.601732783+00:00"
+      },
+      "851d9326-fc51-45ad-89aa-ee6d63909b9d": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "0LEfE5n6L7LjmmihBYdtMh/0pAIvKN8smHN8AzQyW/Ulo8qN/LIEOSSW68RlJZNjyNe0x1sMyXje0feeqTGWDQ==",
+        "signed_at": "2026-11-10T13:38:29.601793297+00:00"
+      },
+      "c28fd6b6-2da9-47f8-b7a6-0412490c04e9": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "Hjzfv3CCd7i14CiMf2T+BTzkN8GhO5Q6fGvB5hbqo4C0mfaAq16rdO7Z2ZbfJslaD0DnKnQs0X5m4SlXArD8CA==",
+        "signed_at": "2026-11-10T13:38:29.601913422+00:00"
+      },
+      "e4163062-16d4-4477-b3ad-ee8e583ff2f7": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "isU38yfwG6t+pK8ho6HwxVdIbQl87FpPFrMPRmvtCAeUimCUtGbB5PMf4RSY5u/xK9ZPtEf33xfrNfxOl9rxAQ==",
+        "signed_at": "2026-11-10T13:38:29.601853491+00:00"
+      }
+    },
+    "signed_by_author": false,
+    "unsupported_targets": {},
+    "version": "0.2.0",
+    "withdrawn": null
+  },
+  "packages": [
+    {
+      "id": "5de2b186-8222-40e8-999a-afc2052179ef",
+      "target": "linux-aarch64",
+      "sha256": "1046b3ea35d969add18a30d45fc0a1ae2440bbd90008a00713a27239cea6162f",
+      "inspected": true
+    },
+    {
+      "id": "851d9326-fc51-45ad-89aa-ee6d63909b9d",
+      "target": "linux-x86_64",
+      "sha256": "47e9e95173aa1f4117291fff8ea2e5365724b5b5874ed8288de606b7a1ba22ac",
+      "inspected": true
+    },
+    {
+      "id": "e4163062-16d4-4477-b3ad-ee8e583ff2f7",
+      "target": "macos-aarch64",
+      "sha256": "5072721750e14c274a76a6d850dba9897bc39617d306194b86bc5662ebdfe4d4",
+      "inspected": true
+    },
+    {
+      "id": "c28fd6b6-2da9-47f8-b7a6-0412490c04e9",
+      "target": "macos-x86_64",
+      "sha256": "d0876ab1d74c45d055781ceb71bef3a98b5dddd1f69c3befb29544c9146a5f02",
+      "inspected": true
+    },
+    {
+      "id": "0e393859-db93-48ca-b1c2-fbb2a28e4317",
+      "target": "windows-x86_64",
+      "sha256": "dbf9f57ea6d0cdfb362afb5f5b1af3c639adc169f67422bf3bdbddbdc7a2501d",
+      "inspected": true
+    }
+  ],
+  "checks": [
+    "five native build and discovery checks",
+    "all archive digests matched",
+    "Linux server validation; native macOS and Windows uploader attestation",
+    "signed macOS ARM64 installed through Silicon Apps",
+    "installed CLI reports 0.2.0 and authenticated QA work identity"
+  ],
+  "not_verified": [
+    "installation on the other four platforms"
+  ]
+}

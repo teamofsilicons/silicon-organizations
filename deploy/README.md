@@ -1,6 +1,6 @@
 # Deployment and distribution
 
-Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Public HTTPS, host readiness and authenticated CLI discovery were verified; production recipient delivery and organization creation journeys still need verification. See the [acceptance evidence](../docs/acceptance.md) and [host verification record](verification-2026-11-04.json).
+Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
 ## Service configuration
 
@@ -20,6 +20,8 @@ After any deployment, verify actual recipient delivery and app webhook revocatio
 
 This revision requires Ting 0.4 and registers 13 schema-bearing types before delivering notifications or opening live views. The twelve lifecycle wire names are `roleChanged`, `ownerOffered`, `ownerLeft`, `ownerRemoved`, `voteStarted`, `votePassed`, `voteFailed`, `voteCancelled`, `teamAdded`, `teamRemoved`, `memberRemoved`, and `inviteSent`, each prefixed by `silicon-organizations.`. Domain/audit names and existing outbox keys remain unchanged. `silicon-organizations.workspaceChanged` accepts only an empty object and is sent only to a server-owned anonymous receiver.
 
+The Accounts invitation relay must accept `silicon-organizations.inviteSent` before activating this release. [Accounts PR #21](https://github.com/teamofsilicons/silicon-accounts/pull/21) adds that compatibility while retaining the legacy name for exact retries; it does not rewrite notification types or idempotency keys.
+
 Old three-part types remain in Ting's history. Their type-specific preference rules do not automatically apply to the replacement names; review/carry those rules through the recipient's Ting settings as part of rollout. App-wide rules and subscriptions remain in effect for lifecycle notifications. Never reset subscriptions or opt recipients into required delivery to make tests pass.
 
 Do not re-key an old pending send after an uncertain outcome. Its original key remains unchanged; if Ting or the Accounts relay reports an idempotency conflict against the changed wire type, the job stays pending for receipt reconciliation rather than sending a duplicate. Inspect sent history and the outbox before resolving these cases. No schema/data reset is required for the Organizations database.
@@ -35,7 +37,7 @@ python3 scripts/package-cli.py
 python3 scripts/package-cli.py --target linux-x86_64
 ```
 
-The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. It takes a full 40-character Accounts commit so the sibling service-client dependency is reproducible. The five 0.1.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.1.0.json).
+The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. It takes a full 40-character Accounts commit so the sibling service-client dependency is reproducible. The five 0.2.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.2.0.json).
 
 Silicon Apps requires at least Linux x86_64, Windows x86_64 and macOS ARM64 for a normal release. Register the app and upload the verified immutable archives through the current Silicon Apps publishing flow. Retain the source commits, target execution evidence, checksums and release receipts. Do not mark a target tested merely because it compiled on another host.
 

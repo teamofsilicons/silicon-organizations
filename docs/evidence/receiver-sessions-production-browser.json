@@ -1,0 +1,14 @@
+{
+  "environment": "production HTTPS browser/BFF/API/Ting; QA cookie seeded from real app tokens",
+  "checks": [
+    "two real browsers receive separate Ting sessions through the production BFF",
+    "external mutation updates both browser team lists without reload",
+    "offline browser catches up after reconnect",
+    "production BFF rejects foreign-origin streams",
+    "revoking the QA browser sign-in closes its other view and clears cached organization data"
+  ],
+  "receiver_ids": [
+    "recv_4484b2a8ed764c069aa08d57d7ee7d8d",
+    "recv_95b9b1dbdb154b0bb70788b18190780c"
+  ]
+}
