@@ -371,8 +371,38 @@ async fn meta(State(app): State<App>) -> Json<Value> {
         json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"telemetry":false}),
     )
 }
+fn configure_tls() {
+    // Accounts/reqwest and Ting enable different rustls providers. WebSocket TLS
+    // needs an explicit process default when both providers are compiled in.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
+#[cfg(test)]
+#[test]
+fn websocket_tls_config_has_an_unambiguous_provider() {
+    configure_tls();
+    let _ = rustls::ClientConfig::builder()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+}
+
+#[tokio::test]
+#[ignore = "requires ORGANIZATIONS_TEST_TING_URL pointing to an HTTPS Ting service"]
+async fn secure_ting_receiver_connects() {
+    configure_tls();
+    let origin = std::env::var("ORGANIZATIONS_TEST_TING_URL").unwrap();
+    assert!(origin.starts_with("https://"));
+    let client = ting_client::Client::new(&origin).unwrap();
+    let receiver = ting_client::websocket::WebSocket::connect(&client)
+        .await
+        .unwrap();
+    assert!(receiver.session_id().starts_with("recv_"));
+    drop(receiver);
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    configure_tls();
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("ORGANIZATIONS_LOG").unwrap_or_else(|_| "info".into()))
         .init();
