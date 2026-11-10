@@ -3,6 +3,10 @@ import { accessToken, createSession } from "@/lib/server/session";
 type Context = { params: Promise<{ path: string[] }> };
 async function proxy(request: Request, context: Context) {
   const { path } = await context.params;
+  const live = request.method === "GET" && path.length === 3 && path[0] === "orgs" && path[2] === "events";
+  if (live && ((request.headers.has("Origin") && !sameOrigin(request)) ||
+    ["cross-site", "same-site"].includes(request.headers.get("Sec-Fetch-Site") ?? "")))
+    return Response.json({ error: { message: "Open live updates from Organizations." } }, { status: 403 });
   if (
     path.some(
       (segment) =>
@@ -38,7 +42,7 @@ async function proxy(request: Request, context: Context) {
         { error: { code: "unauthenticated", message: "Sign in to continue." } },
         { status: 401 },
       );
-    const headers = new Headers({ Accept: "application/json" });
+    const headers = new Headers({ Accept: live ? "text/event-stream" : "application/json" });
     if (token) headers.set("Authorization", `Bearer ${token}`);
     const key = request.headers.get("Idempotency-Key");
     if (key) headers.set("Idempotency-Key", key);
@@ -100,13 +104,17 @@ async function proxy(request: Request, context: Context) {
       body,
       cache: "no-store",
       redirect: "manual",
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(live ? 325000 : 30000)]),
     });
     const output = new Headers({
       "Cache-Control": "no-store",
       "Content-Type":
         response.headers.get("Content-Type") || "application/json",
     });
+    if (live) {
+      output.set("Cache-Control", "no-store, no-transform");
+      output.set("X-Accel-Buffering", "no");
+    }
     if (publicLogo) {
       output.set(
         "Cache-Control",

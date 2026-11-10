@@ -2,6 +2,8 @@
 //! All public organization actions are available here; internal service bridges are deliberately absent.
 use reqwest::{Client as Http, Method};
 use serde_json::{Value, json};
+mod live;
+pub use live::{LiveEvent, LiveSession};
 pub use silicon_organizations_core::{
     APP_ID, Access, Account, Capabilities, DomainError, Invite, Member, Mode, Organization,
     OwnerOffer, Team, TeamPermissions, Vote,
@@ -174,6 +176,38 @@ impl OrganizationsClient {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
         self.request(Method::GET, &format!("/v1/orgs/{org}"), None, None)
             .await
+    }
+    /// Open a server-owned Ting receiver for this account's organization view.
+    /// Each ready/reconnect requires a fresh authorized read; events are hints,
+    /// not an audit stream or a replacement for durable account notifications.
+    pub async fn listen(&self, org: &str) -> Result<LiveSession> {
+        let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
+        let mut request = self
+            .http
+            .get(self.base.join(&format!("v1/orgs/{org}/events"))?)
+            .header("Accept", "text/event-stream")
+            .timeout(std::time::Duration::from_secs(325));
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
+        if !response.status().is_success() {
+            return match crate::response(response).await {
+                Err(e) => Err(e),
+                Ok(_) => unreachable!(),
+            };
+        }
+        if !response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"))
+        {
+            return Err(Error::Api(DomainError::invalid(
+                "Expected a live event stream.",
+            )));
+        }
+        Ok(LiveSession::new(response))
     }
     /// Complete public action interface: members, invitations, Silicons, teams, policies and governance.
     pub async fn action(&self, org: &str, input: &Value, key: &str) -> Result<Value> {

@@ -129,7 +129,7 @@ def launch(name, args, env, cwd, health):
 
 def start_ting():
     cfg = config()
-    source = DEV / "ting-acceptance"
+    source = Path(os.environ.get("SILICON_TING_DIR", DEV / "ting-sessions"))
     binary = source / "target/debug/ting-server"
     if not binary.exists():
         raise RuntimeError("Build current Accounts-compatible Ting in .dev/ting-acceptance first; see docs/development.md.")

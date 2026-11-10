@@ -28,6 +28,7 @@ import {
   Check,
 } from "lucide-react";
 import { useMe, useOrganization, useAction, ApiError } from "@/lib/api";
+import { useLiveUpdates } from "@/lib/use-live-updates";
 import { memberIsAdmin, orgOf, type Organization } from "@/lib/types";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
 import {
@@ -80,6 +81,7 @@ export function Workspace() {
   const me = useMe();
   const detail = useOrganization(selected);
   const intentAccount = me.data?.account;
+  useLiveUpdates(selected === orgOf(intentAccount) ? selected : null, intentAccount?.uuid);
   useEffect(() => {
     if (!intentAccount || new URLSearchParams(query).get("create") !== "1")
       return;

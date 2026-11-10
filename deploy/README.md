@@ -16,6 +16,16 @@ Deploy a production build of `web/` behind the configured public origin. Use `NE
 
 After any deployment, verify actual recipient delivery and app webhook revocations. A ready endpoint or queued outbox row is insufficient. If a release fails, stop new writes and inspect migration compatibility before reverting code. Do not restore an older database over newer account identities or org history as a routine rollback.
 
+## Ting 0.4 and live views
+
+This revision requires Ting 0.4 and registers 13 schema-bearing types before delivering notifications or opening live views. The twelve lifecycle wire names are `roleChanged`, `ownerOffered`, `ownerLeft`, `ownerRemoved`, `voteStarted`, `votePassed`, `voteFailed`, `voteCancelled`, `teamAdded`, `teamRemoved`, `memberRemoved`, and `inviteSent`, each prefixed by `silicon-organizations.`. Domain/audit names and existing outbox keys remain unchanged. `silicon-organizations.workspaceChanged` accepts only an empty object and is sent only to a server-owned anonymous receiver.
+
+Old three-part types remain in Ting's history. Their type-specific preference rules do not automatically apply to the replacement names; review/carry those rules through the recipient's Ting settings as part of rollout. App-wide rules and subscriptions remain in effect for lifecycle notifications. Never reset subscriptions or opt recipients into required delivery to make tests pass.
+
+Do not re-key an old pending send after an uncertain outcome. Its original key remains unchanged; if Ting or the Accounts relay reports an idempotency conflict against the changed wire type, the job stays pending for receipt reconciliation rather than sending a duplicate. Inspect sent history and the outbox before resolving these cases. No schema/data reset is required for the Organizations database.
+
+Forward `/v1/orgs/*/events` and `/api/orgs/orgs/*/events` as unbuffered streams and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
+
 ## CLI archives
 
 `scripts/package-cli.py` builds one native target and produces a deterministic `.tar.gz` with `apps.yaml`, the CLI binary, documentation, SHA-256 and verification evidence. It checks `--help`, `accounts --json`, `login status --json` and bundled docs using a clean home and an unavailable service URL. A cross-built archive is explicitly marked unverified until executed on its target.
