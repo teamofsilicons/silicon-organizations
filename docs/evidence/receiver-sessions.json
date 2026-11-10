@@ -1,0 +1,74 @@
+{
+  "environment": "isolated local real Accounts/Organizations/Ting 0.4",
+  "checks": [
+    {
+      "check": "personal or other-org identity cannot open this receiver",
+      "passed": true
+    },
+    {
+      "check": "personal or other-org identity cannot open this receiver",
+      "passed": true
+    },
+    {
+      "check": "each simultaneous view owns a different Ting receiver",
+      "passed": true
+    },
+    {
+      "check": "authorized views receive empty targeted refreshes",
+      "passed": true
+    },
+    {
+      "check": "authorized views receive empty targeted refreshes",
+      "passed": true
+    },
+    {
+      "check": "authorized views receive empty targeted refreshes",
+      "passed": true
+    },
+    {
+      "check": "another org and a member outside the team receive no hint",
+      "passed": true
+    },
+    {
+      "check": "open removal vote produces no hint to its target or unrelated member",
+      "passed": true
+    },
+    {
+      "check": "reconnect creates a new receiver and an explicit resync event",
+      "passed": true
+    },
+    {
+      "check": "permission changes refresh the member's authorized view",
+      "passed": true
+    },
+    {
+      "check": "Ting 0.4 accepts durable account-wide role notifications",
+      "passed": true
+    },
+    {
+      "check": "revoked app session closes its receiver",
+      "passed": true
+    },
+    {
+      "check": "revoking one sign-in leaves other active receivers working",
+      "passed": true
+    },
+    {
+      "check": "removing a member closes its receiver",
+      "passed": true
+    },
+    {
+      "check": "CLI/Rust client opens a real Ting-backed stream",
+      "passed": true
+    },
+    {
+      "check": "CLI/Rust client receives live refreshes",
+      "passed": true
+    },
+    {
+      "check": "Ctrl-C closes the CLI listener cleanly",
+      "passed": true
+    }
+  ],
+  "production_tested": false
+}

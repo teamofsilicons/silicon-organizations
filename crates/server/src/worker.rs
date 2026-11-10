@@ -56,7 +56,7 @@ pub async fn run(app: App) {
     };
     tokio::join!(delivery, events, votes);
 }
-async fn app_proof(app: &App, scope: &str, key: &str) -> ApiResult<String> {
+pub(crate) async fn app_proof(app: &App, scope: &str, key: &str) -> ApiResult<String> {
     let proof = app
         .app()
         .issue_app_verification(
@@ -71,51 +71,9 @@ async fn app_proof(app: &App, scope: &str, key: &str) -> ApiResult<String> {
     Ok(proof.proof_token.expose().into())
 }
 async fn register_types(app: &App) -> ApiResult<()> {
-    let proof = app_proof(app, "types.manage", "orgs-type-catalog-v1").await?;
-    for (kind, description) in [
-        (
-            "role.changed",
-            "Your organization role or team-admin role changed.",
-        ),
-        (
-            "owner.offered",
-            "You have been offered organization ownership and must accept.",
-        ),
-        (
-            "owner.left",
-            "An owner left the organization or stepped down.",
-        ),
-        (
-            "owner.removed",
-            "You were removed as an owner following the governance process.",
-        ),
-        (
-            "vote.started",
-            "You are eligible to vote on an owner removal.",
-        ),
-        (
-            "vote.passed",
-            "An owner-removal vote you could vote in passed.",
-        ),
-        (
-            "vote.failed",
-            "An owner-removal vote you could vote in failed or expired.",
-        ),
-        (
-            "vote.cancelled",
-            "An owner-removal vote you could vote in was cancelled.",
-        ),
-        ("team.added", "You were added to an organization team."),
-        (
-            "team.removed",
-            "You were removed from an organization team.",
-        ),
-        (
-            "member.removed",
-            "Your organization work account was closed.",
-        ),
-        ("invite.sent", "You were invited to join an organization."),
-    ] {
+    let proof = app_proof(app, "types.manage", "orgs-type-catalog-v2").await?;
+    for definition in notifications::catalog() {
+        let kind = definition["type"].as_str().unwrap_or("unknown");
         let response = app
             .http
             .post(format!(
@@ -123,7 +81,7 @@ async fn register_types(app: &App) -> ApiResult<()> {
                 app.config.ting_url.trim_end_matches('/')
             ))
             .bearer_auth(&proof)
-            .json(&json!({"type":format!("{APP_ID}.{kind}"),"description":description}))
+            .json(&definition)
             .send()
             .await?;
         if !response.status().is_success() {
@@ -344,7 +302,7 @@ async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) ->
                 return Ok(());
             }
             let proof = app_proof(app, "tings.send", key).await?;
-            app.app().organization_invitation_action(org.ok_or_else(||internal("Invitation notification lacks organization"))?,field(p,"invite")?,"notify",&json!({"proof_token":proof,"notification":{"type":format!("{APP_ID}.invite.sent"),"key":key,"data":{"org_id":org,"org_name":p["org_name"],"details":p["data"]},"metadata":{}}}),key).await?;
+            app.app().organization_invitation_action(org.ok_or_else(||internal("Invitation notification lacks organization"))?,field(p,"invite")?,"notify",&json!({"proof_token":proof,"notification":{"type":notifications::wire_type("invite.sent")?,"key":key,"data":{"org_id":org,"org_name":p["org_name"],"details":p["data"]},"metadata":{}}}),key).await?;
         }
         "notification" => {
             if app.config.delivery == "local" {
@@ -377,7 +335,7 @@ async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) ->
                     Some(&format!("{key}:proof:{}", now() / 120)),
                 )
                 .await?;
-            let notification = json!({"type":format!("{APP_ID}.{event_kind}"),"for":recipient,"key":key,"data":{"org_id":org,"org_name":p["org_name"],"details":p["data"],"url":format!("{}/orgs/{}",app.config.public_url,org)},"metadata":{}});
+            let notification = json!({"type":notifications::wire_type(event_kind)?,"for":recipient,"key":key,"data":{"org_id":org,"org_name":p["org_name"],"details":p["data"],"url":format!("{}/orgs/{}",app.config.public_url,org)},"metadata":{}});
             let removed = event_kind == "member.removed"
                 || (event_kind == "owner.removed" && p["data"]["also_remove"] == true);
             if removed {
@@ -487,6 +445,7 @@ async fn ingest(app: &App) -> ApiResult<()> {
                 }
             }
         }
+        live::changed(&mut tx, org_id).await?;
         sqlx::query("UPDATE accounts_event_inbox SET processed=true WHERE event_id=$1")
             .bind(field(&event, "event_id")?)
             .execute(&mut *tx)

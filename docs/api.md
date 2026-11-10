@@ -17,6 +17,7 @@ The public API lives under `/v1` at the configured Organizations origin. Authent
 | `POST /v1/orgs` | Create with `{org_id, name, handle, logo_id?}` or an HTTPS `logo_url` from a personal account. |
 | `GET /v1/creations/status?key=…` | Check the current account's creation attempt after an uncertain response. |
 | `GET /v1/orgs/{org_id}` | Authorized org/member/team/invite/governance view and capabilities. |
+| `GET /v1/orgs/{org_id}/events` | Authenticated SSE stream backed by a dedicated Ting receiver. |
 | `POST /v1/orgs/{org_id}/actions` | Public domain action with an `action` discriminator. |
 | `GET /v1/invites/{invite}` | Invitation acceptance context. |
 | `POST /v1/invites/{invite}/accept` | Accept with signed-in identity or Accounts invitation proof. |
@@ -53,3 +54,15 @@ let team = client.action("example", &json!({
 ```
 
 Store member UUIDs, not handles. Treat responses containing an STK or token as secrets. After an uncertain mutation, preserve its operation key and exact body. Permission checks use current work-account roles and team authority; a cached capability value is only a UI hint.
+
+## Live receiver sessions
+
+Open `/v1/orgs/{org_id}/events` with the current work account's Organizations bearer token. The server creates and owns an anonymous Ting 0.4 receiver accepting only `silicon-organizations`; clients cannot bind an arbitrary receiver ID. No Accounts or Ting credentials are returned. The browser uses the same-origin streaming proxy with its HttpOnly Organizations cookie.
+
+The stream sends `ready` with `{session_id, account_uuid, org_id}`, then empty `refresh` events. Fetch the authorized org view and logs after every ready or refresh. These are coalescible hints with no replay guarantee, not an audit feed or delivery receipt. A receiver ID is a temporary address, never a credential. Durable lifecycle notifications continue to target accounts, respecting Ting subscriptions and delivery preferences.
+
+`closed` means authority ended; stop and clear cached org data. `unavailable` or transport loss calls for bounded reconnect backoff (1, 2, 4, 8, 16, then 30 seconds with jitter). `reconnect` requests a fresh stream. Every reconnect gets a new receiver and must refetch. Streams rotate after five minutes so callers can refresh app credentials. The backend rechecks authority and reconciles missed changes every 20 seconds, and checks authority before forwarding each hint. Closing the response closes only that receiver. Each API process permits up to 128 live views; overload returns 429.
+
+Only changes visible to the selected member trigger a hint. Global org versions are excluded from comparison, private removal votes remain hidden from their target, and activity-log hints respect admin/team-admin scope. PostgreSQL commit notifications reach every API replica; periodic reconciliation recovers a lost notification. The browser pauses hidden tabs and falls back to ordinary reads every 30 seconds while disconnected.
+
+The Rust client exposes `client.listen(org).await?` and `stream.next_event().await?`. Dropping the stream closes it. The stateless client leaves credential refresh and reconnect decisions to its caller; the CLI's `listen` command handles both without holding the profile lock while listening.

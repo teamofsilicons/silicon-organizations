@@ -11,6 +11,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
         "login status" => "login status --json",
         "logout" => "logout",
         "whoami" => "whoami --json",
+        "listen" => "listen acme --json",
         "config" | "config show" => "config show",
         "config home" => "config home /absolute/existing/home",
         "config url" => "config url https://organizations.teamofsilicons.com",

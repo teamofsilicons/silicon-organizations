@@ -17,7 +17,9 @@ use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
 use std::{collections::BTreeMap, sync::Arc};
 mod api;
+mod live;
 mod logos;
+mod notifications;
 mod worker;
 #[derive(Clone)]
 pub struct App {
@@ -27,6 +29,8 @@ pub struct App {
     pub http: reqwest::Client,
     pub cipher: Arc<Aes256Gcm>,
     pub catalog_ready: Arc<std::sync::atomic::AtomicBool>,
+    pub live_changes: tokio::sync::broadcast::Sender<Option<String>>,
+    pub live_slots: Arc<tokio::sync::Semaphore>,
 }
 pub struct Config {
     pub accounts_url: String,
@@ -295,6 +299,7 @@ pub async fn save_org(
     for invite in org.invites.values() {
         sqlx::query("INSERT INTO invitations(id,org_id,target,status,expires_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET status=$4,expires_at=$5").bind(&invite.id).bind(&org.org_id).bind(&invite.target).bind(&invite.status).bind(invite.expires_at).execute(&mut **tx).await?;
     }
+    live::changed(tx, &org.org_id).await?;
     Ok(())
 }
 pub async fn enqueue(
@@ -426,6 +431,8 @@ async fn main() -> anyhow::Result<()> {
             .timeout(std::time::Duration::from_secs(20))
             .build()?,
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        live_changes: tokio::sync::broadcast::channel(256).0,
+        live_slots: Arc::new(tokio::sync::Semaphore::new(128)),
         cipher: Arc::new(
             Aes256Gcm::new_from_slice(&Sha256::digest(secret))
                 .map_err(|_| anyhow::anyhow!("Invalid key"))?,
@@ -433,12 +440,14 @@ async fn main() -> anyhow::Result<()> {
     };
     let worker_state = state.clone();
     tokio::spawn(async move { worker::run(worker_state).await });
+    tokio::spawn(live::listen_changes(state.clone()));
     let router = Router::new()
         .route("/healthz", get(health))
         .route("/readyz", get(health))
         .route("/v1/meta", get(meta))
         .merge(api::routes())
         .merge(logos::routes())
+        .merge(live::routes())
         .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
         .with_state(state);
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");

@@ -29,3 +29,5 @@ Organization mutations and their audit/notification jobs are durably recorded. O
 Every work-account activity event is scoped to its owning org. Personal activity never enters that org's history. Team-admin views and exports must apply the same authorization as the log UI. Open vote visibility is enforced in storage/query logic rather than relying on a hidden button.
 
 Notifications go through Ting; Carbons also receive email, and invitations always use email. Delivery failure must remain visible and retryable. Successful outbox insertion is distinct from Ting/email-provider acceptance.
+
+Open management views use separate, ephemeral Ting receiver sessions for empty refresh hints. The server binds each stream to one authenticated work account and org, rechecks current authority, and sends no org data through the anonymous receiver. Lifecycle notifications stay account-wide and durable. Closing a view never revokes an account subscription, acknowledges a lifecycle notification, or closes another view's receiver. See the [live receiver contract](api.md#live-receiver-sessions).

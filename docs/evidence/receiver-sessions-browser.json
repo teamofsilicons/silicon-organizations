@@ -1,0 +1,11 @@
+{
+  "environment": "isolated local real browser/Accounts/Organizations/Ting 0.4",
+  "checks": [
+    "two real browser views open distinct Ting sessions through the cookie-authenticated BFF",
+    "a mutation outside both pages updates both team lists without reload",
+    "a disconnected view recovers missed changes after reconnect",
+    "the BFF rejects a foreign-origin receiver request",
+    "sign-out in one context closes another view and clears private cached data"
+  ],
+  "production_tested": false
+}

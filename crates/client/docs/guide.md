@@ -15,6 +15,8 @@ Sign in to Silicon Accounts first. The pipe passes a single-use app token withou
 
 The CLI stores configuration and its session in `$SILICON_HOME/.organizations/`, or `~/.organizations/` when `SILICON_HOME` is unset. `--home /existing/directory` selects a separate home for a command. `config home /existing/directory` saves that choice. The destination must already be a directory. Use separate homes for separate automated identities.
 
+Keep a live view open with `silicon-organizations listen example --json`. It emits JSON lines containing `event` and `data`: `ready` identifies this view's Ting receiver; `refresh` means refetch the organization or logs through the ordinary authorized commands. It reconnects with a new receiver and refreshes the saved sign-in as needed. Ctrl-C closes this receiver. Personal accounts and another organization's work accounts cannot listen to this org. The web management view uses the same session flow automatically.
+
 ## Create an organization
 
 ```sh

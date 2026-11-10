@@ -43,6 +43,8 @@ enum Command {
     Logout,
     /// Inspect your selected personal/work identity, organizations and invitations.
     Whoami,
+    /// Keep an org view current through its own Ting receiver. Emits ready/refresh hints; Ctrl-C closes it.
+    Listen { org: String },
     /// Store service URL or a different existing home directory.
     Config {
         #[command(subcommand)]
@@ -626,6 +628,10 @@ async fn run() -> AnyResult<()> {
         .as_str()
         .map(|t| client.with_token(t))
         .unwrap_or(client.clone());
+    if let Command::Listen { org } = &cli.command {
+        drop(lock);
+        return listen(&url, &store, org).await;
+    }
     let pending_path = store.join("pending.json");
     let mut pending = load(&pending_path);
     let arguments: Vec<String> = std::env::args()
@@ -659,6 +665,7 @@ async fn run() -> AnyResult<()> {
         "rust_package":"silicon-organizations-client"}
         ),
         Command::Whoami => c.me().await?,
+        Command::Listen { .. } => unreachable!(),
         Command::Logout => {
             let answer = c.logout(&key).await?;
             if session_path.exists() {
@@ -1346,11 +1353,117 @@ async fn run() -> AnyResult<()> {
     }
     Ok(())
 }
+/// Never hold the shared profile lock while a receiver is running.
+async fn listen(url: &str, store: &Path, org: &str) -> AnyResult<()> {
+    let task = async {
+        let client = OrganizationsClient::new(url)?;
+        let session_path = store.join("session.json");
+        let mut expected = None;
+        let mut failures = 0u32;
+        loop {
+            let lock = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(store.join("session.lock"))?;
+            lock.lock_exclusive()?;
+            let mut session = load(&session_path);
+            if session["server_url"].as_str() != Some(url) {
+                return Err("The saved Organizations server changed. Start a new listener.".into());
+            }
+            if session["expires_at"].as_u64().unwrap_or(0) <= now() + 60
+                || session["refresh_key"].is_string()
+            {
+                let refresh = session["refresh_token"]
+                    .as_str()
+                    .ok_or("Sign in before listening.")?
+                    .to_owned();
+                let key = session["refresh_key"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                session["refresh_key"] = key.clone().into();
+                save(&session_path, &session)?;
+                let mut refreshed = client.refresh(&refresh, &key).await?;
+                refreshed["expires_at"] =
+                    (now() + refreshed["expires_in"].as_u64().unwrap_or(1800)).into();
+                refreshed["server_url"] = url.into();
+                save(&session_path, &refreshed)?;
+                session = refreshed;
+            }
+            let c = client.with_token(
+                session["access_token"]
+                    .as_str()
+                    .ok_or("Sign in before listening.")?,
+            );
+            drop(lock);
+            let started = std::time::Instant::now();
+            let result: silicon_organizations_client::Result<()> = async {
+                let mut stream = c.listen(org).await?;
+                while let Some(event) = stream.next_event().await? {
+                    if event.event == "ready" {
+                        let account = event.data["account_uuid"].as_str().unwrap_or("").to_owned();
+                        if expected
+                            .as_ref()
+                            .is_some_and(|previous| previous != &account)
+                        {
+                            return Err(silicon_organizations_client::Error::Api(
+                                silicon_organizations_client::DomainError::forbidden(
+                                    "The selected account changed. Start a new listener.",
+                                ),
+                            ));
+                        }
+                        expected = Some(account);
+                    }
+                    println!(
+                        "{}",
+                        serde_json::to_string(&event).expect("Live event serializes")
+                    );
+                    std::io::stdout().flush().ok();
+                    if event.event == "closed" {
+                        return Err(silicon_organizations_client::Error::Api(
+                            silicon_organizations_client::DomainError::forbidden(
+                                "Your authority ended. Sign in and reopen the organization.",
+                            ),
+                        ));
+                    }
+                    if event.event == "reconnect" || event.event == "unavailable" {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(silicon_organizations_client::Error::Api(error)) = &result
+                && matches!(error.status, 400 | 401 | 403 | 404)
+            {
+                return Err(error.message.clone().into());
+            }
+            if started.elapsed().as_secs() >= 60 {
+                failures = 0;
+            }
+            let wait = if result.is_ok() && started.elapsed().as_secs() >= 60 {
+                1
+            } else {
+                1u64 << failures.min(5)
+            };
+            failures = failures.saturating_add(1);
+            tokio::time::sleep(std::time::Duration::from_millis(
+                wait.min(30) * 1000 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
+            ))
+            .await;
+        }
+    };
+    tokio::select! { result = task => result, _ = tokio::signal::ctrl_c() => Ok(()) }
+}
+
 fn is_mutation(command: &Command) -> bool {
     !matches!(
         command,
         Command::Accounts
             | Command::Whoami
+            | Command::Listen { .. }
             | Command::Docs { .. }
             | Command::Apps { .. }
             | Command::Logs { .. }

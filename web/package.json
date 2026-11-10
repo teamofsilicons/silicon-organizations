@@ -1,6 +1,6 @@
 {
   "name": "@silicon-organizations/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Silicon Organizations management site",
   "scripts": {
@@ -11,6 +11,7 @@
     "lint": "eslint --max-warnings=0 .",
     "test": "tsx --test tests/*.test.ts",
     "test:ux": "tsx scripts/test-onboarding.ts",
+    "test:live": "tsx scripts/live-sessions.ts",
     "test:recovery": "tsx scripts/creation-recovery.ts",
     "build:docs": "node scripts/build-docs.mjs",
     "screens": "tsx scripts/screens.ts",

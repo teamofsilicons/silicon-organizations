@@ -19,15 +19,15 @@ Use the current Accounts-compatible Ting source rather than an older IAM-based w
 
 ```sh
 git -C ../silicon-ting fetch origin
-git -C ../silicon-ting worktree add --detach "$PWD/.dev/ting-acceptance" 4288800
-cargo build --locked --manifest-path .dev/ting-acceptance/Cargo.toml -p silicon-ting-server
+git -C ../silicon-ting worktree add --detach "$PWD/.dev/ting-sessions" 163e5ca
+cargo build --locked --manifest-path .dev/ting-sessions/Cargo.toml -p silicon-ting-server
 python3 scripts/dev.py ting
 python3 scripts/dev.py api
 python3 scripts/dev.py web
 python3 scripts/dev.py status
 ```
 
-The test checkout above includes Ting's work-identity compatibility fix and app-scoped notification type registration (`4288800`, branch `feat/organizations-work-account-identifiers`). The prior Accounts-compatible Ting source rejected dotted work handles and required an author session to register types. Pin the verified revision until these changes are merged upstream.
+The test checkout above includes Ting 0.4 receiver sessions, two-part notification types and JSON Schemas, plus work-account compatibility. The published Rust client is pinned to 0.4.0. `SILICON_TING_DIR` selects another local Ting checkout; it must support this protocol. Do not reset the old acceptance database or worktree.
 
 The Organizations API uses live delivery adapters directed at local Accounts and Ting. Accounts routes email and provider authentication to the local testkit. A queued notification alone is not proof that Ting accepted it; inspect recipient inbox and delivery evidence in acceptance testing.
 
@@ -52,3 +52,7 @@ The launcher detects an already healthy service. If a recorded process is alive 
 ## Checks
 
 Run the changed service's Rust tests and both frontend checks. Accounts database tests use `ACCOUNTS_TEST_ADMIN_URL=postgres://postgres@127.0.0.1:5548/postgres`; each creates its own throwaway database. Browser acceptance uses the real local services and the synthetic Carbon/Silicon fixtures, including email/phone/provider proof, selection, invitations and role denials. Production checks and real external provider delivery must be reported separately from this local environment.
+
+`python3 scripts/acceptance-sessions.py` exercises concurrent receivers, scope isolation, hidden votes, reconnect, revocation, member removal, CLI streaming and real account-wide notification delivery against this local stack. It writes only sanitized assertions to `docs/evidence/receiver-sessions.json`; synthetic credentials stay private under `.dev/`.
+
+Then `pnpm -C web test:live` uses that private fixture to test actual browser streams through the BFF, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
