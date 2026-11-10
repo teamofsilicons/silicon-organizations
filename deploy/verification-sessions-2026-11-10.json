@@ -1,0 +1,43 @@
+{
+  "accounts_api_revision": "7f1aa7ce6a3301bfd9acda8ecafcfb543dddf4af",
+  "accounts_pull_request": "https://github.com/teamofsilicons/silicon-accounts/pull/21",
+  "accounts_install_command": "50aff1b7-9bba-49c6-89fa-1a25d90b5dcb",
+  "accounts_backup": "pre-orgs-ting-20261110T130537Z.dump",
+  "preserved_accounts_files": 8644,
+  "accounts_api_sha256": "c0db8bbb81b49c23002886cd7208d126899f3dc49647942a148d4290609df0b6",
+  "production_build": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/42819939670",
+  "cli_build": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/42819946965",
+  "organizations_source_revision": "f4a43799de986c113dac7377224ac24db0fd97b6",
+  "accounts_client_revision": "b9da1f0935c00afb757b569c8993c42276147c64",
+  "organizations_archive_sha256": "a33561aa433883251d9004e00fd64f79a3c09696c4c2a43a08ace2e9be56b1c3",
+  "preflight": {
+    "legacy_ting_types": 12,
+    "type_preferences_needing_migration": 0,
+    "previous_pending_invite_notifications": 1,
+    "existing_idempotency_keys_preserved": true
+  },
+  "artifact_transfer_command": "60ae81c5-d21c-4138-8aa6-4a8c4f7a88f5",
+  "organizations_install_command": "8cfa8e34-8a36-49cd-ba41-e05bf5aec34b",
+  "public_ready_version": "0.2.0",
+  "organizations_api_revision": "3d6222ff4081f4afafa494cf48b6d83c63da9026",
+  "organizations_api_sha256": "53580d50be8586029902d799029a42a77bada904a3fc6667f4eba6a7a5e1c59b",
+  "tls_correction_pull_request": "https://github.com/teamofsilicons/silicon-organizations/pull/2",
+  "tls_correction_install_command": "ba20ecbb-5ddf-4636-bcab-6816c2670cd6",
+  "secure_ting_connection_test": true,
+  "tls_backup": "pre-tls-20261110T133503Z.dump",
+  "preserved_organizations_files": 6127,
+  "organizations_backup": "20261110T132647Z.dump",
+  "final_host_verification_command": "871965e2-f1e5-45c3-80ad-5ce7923aa066",
+  "final_ting_verification_command": "4a7e8cb6-c3a1-4304-a7b8-7f04f7d0e63f",
+  "qa_receivers_checked": 6,
+  "qa_receivers_still_open": 0,
+  "ting_types_total": 25,
+  "legacy_pending_invite_notifications": 1,
+  "pending_invite_note": "Pre-existing invitation remains pending; Accounts reports Ting refusal. No preference overrides, re-keying, or manual resend was performed.",
+  "live_checks": {
+    "api": 7,
+    "browser": 5,
+    "cli": 3
+  },
+  "temporary_authentication_cleanup": true
+}

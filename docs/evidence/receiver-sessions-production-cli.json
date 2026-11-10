@@ -1,0 +1,12 @@
+{
+  "environment": "production HTTPS; published native macOS ARM64 archive",
+  "version": "0.2.0",
+  "checks": [
+    "0.2.0 native CLI opens a production Ting receiver",
+    "CLI receives empty refresh after a real organization mutation",
+    "Ctrl-C exits cleanly without revoking the sign-in"
+  ],
+  "receiver_ids": [
+    "recv_e38db656e151441483643c0fa710422c"
+  ]
+}

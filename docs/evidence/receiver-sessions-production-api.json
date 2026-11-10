@@ -1,0 +1,18 @@
+{
+  "environment": "production HTTPS Accounts/Organizations/Ting",
+  "identity": "si:saket-agents.saket-agents-qa",
+  "checks": [
+    "public API readiness",
+    "personal identity denied org receiver",
+    "two simultaneous views have separate Ting receiver IDs",
+    "first live view receives an empty refresh",
+    "second live view receives an empty refresh",
+    "reconnection allocates a fresh receiver",
+    "real lifecycle notification delivered to QA work inbox without receiver constraint"
+  ],
+  "receiver_ids": [
+    "recv_0964dcc1a0e2430683b5fe58dffe4b38",
+    "recv_a404443cf8eb43a2ab14a037e4546b98",
+    "recv_3da98208e1054cffad1d911881a0a15e"
+  ]
+}
