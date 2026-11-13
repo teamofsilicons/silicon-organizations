@@ -308,3 +308,59 @@ fn removing_voter_recounts_only_remaining_electorate() {
     .unwrap();
     assert_eq!(o.votes["vote"].status, "passed");
 }
+#[test]
+fn issuing_a_credential_needs_the_authority_to_remove_that_member() {
+    let mut o = org(2);
+    o.members.get_mut("admin2").unwrap().manage_admins = true;
+    // A plain admin controls ordinary members only.
+    assert!(o.can_control_account("admin1", "member1"));
+    assert!(!o.can_control_account("admin1", "owner0"));
+    assert!(!o.can_control_account("admin1", "admin2"));
+    // Its own credential is already its own.
+    assert!(o.can_control_account("admin1", "admin1"));
+    // Manage admins reaches plain admins, never owners or its peers.
+    assert!(o.can_control_account("admin2", "admin1"));
+    assert!(!o.can_control_account("admin2", "owner0"));
+    o.members.get_mut("admin1").unwrap().manage_admins = true;
+    assert!(!o.can_control_account("admin2", "admin1"));
+    assert!(o.can_control_account("owner0", "admin1"));
+    assert!(o.can_control_account("owner0", "owner1"));
+    assert!(!o.can_control_account("member1", "member2"));
+}
+#[test]
+fn unbounded_text_and_app_lists_are_rejected_at_the_boundary() {
+    let mut o = org(1);
+    let long = "x".repeat(4001);
+    assert!(
+        apply_action(
+            &mut o,
+            "owner0",
+            &json!({"action":"team_create","name":"Design","description":long}),
+            "team1",
+            1,
+        )
+        .is_err()
+    );
+    assert!(
+        apply_action(
+            &mut o,
+            "owner0",
+            &json!({"action":"invite","target":format!("{}@example.test", "a".repeat(320)),"handle":"guest"}),
+            "invite1",
+            1,
+        )
+        .is_err()
+    );
+    let apps: Vec<String> = (0..1001).map(|n| format!("app{n}")).collect();
+    assert!(
+        apply_action(
+            &mut o,
+            "owner0",
+            &json!({"action":"policy_update","scope":"org","settings":{"mode":"only","apps":apps}}),
+            "policy1",
+            1,
+        )
+        .is_err()
+    );
+    assert!(o.teams.is_empty() && o.invites.is_empty());
+}

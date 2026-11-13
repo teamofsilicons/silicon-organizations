@@ -23,11 +23,14 @@ fn problem(status: u16, code: &str, message: &str) -> ApiError {
     )
     .into()
 }
-fn canonical_url(app: &App, id: &str) -> String {
+fn url_prefix(app: &App) -> String {
     format!(
-        "{}/api/orgs/logos/{id}",
+        "{}/api/orgs/logos/",
         app.config.public_url.trim_end_matches('/')
     )
+}
+fn canonical_url(app: &App, id: &str) -> String {
+    url_prefix(app) + id
 }
 fn normalize(bytes: Vec<u8>, declared: &str) -> ApiResult<(Vec<u8>, u32, u32)> {
     let format = match declared
@@ -273,12 +276,10 @@ pub async fn resolve(
         if url.as_str() == current && current.is_some() {
             return Ok(Some(current.map(str::to_owned)));
         }
-        if url.as_str().is_some_and(|url| {
-            url.starts_with(&format!(
-                "{}/api/orgs/logos/",
-                app.config.public_url.trim_end_matches('/')
-            ))
-        }) {
+        if url
+            .as_str()
+            .is_some_and(|url| url.starts_with(&url_prefix(app)))
+        {
             return Err(DomainError::invalid("Select the uploaded logo using its logo_id.").into());
         }
         return Ok(Some(logo_url(url.as_str())?));
@@ -300,10 +301,7 @@ pub async fn attach(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &Organization,
 ) -> ApiResult<()> {
-    let prefix = format!(
-        "{}/api/orgs/logos/",
-        app.config.public_url.trim_end_matches('/')
-    );
+    let prefix = url_prefix(app);
     let id = org
         .logo_url
         .as_deref()

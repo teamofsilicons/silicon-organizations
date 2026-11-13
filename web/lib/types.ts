@@ -117,22 +117,20 @@ export interface OrgDetail {
   votes: Vote[];
   capabilities: Capabilities;
 }
+export type OrgSummary = Pick<Organization, "org_id" | "name" | "logo_url">;
 export interface Me {
   account: Account;
-  organizations: Organization[];
-  invites: Invite[];
+  organizations: OrgSummary[];
+  invites: Pick<Invite, "id" | "org_id" | "org_name" | "handle">[];
 }
 export interface LogEntry {
-  id: string;
+  id: number;
   kind: string;
-  actor?: string;
-  member?: string | null;
-  app?: string | null;
-  at?: number;
-  occurred_at?: number | string;
-  created_at?: number;
-  data?: Record<string, unknown>;
-  details?: Record<string, unknown>;
+  actor: string;
+  member: string | null;
+  app: string | null;
+  occurred_at: number;
+  data: Record<string, unknown>;
 }
 export const orgOf = (account: Account | undefined) =>
   account?.org?.org_id ?? account?.org_id ?? account?.id?.split(".")[1] ?? null;

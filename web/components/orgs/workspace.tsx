@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { useMe, useOrganization, useAction, ApiError } from "@/lib/api";
 import { useLiveUpdates } from "@/lib/use-live-updates";
-import { memberIsAdmin, orgOf, type Organization } from "@/lib/types";
+import { memberIsAdmin, orgOf, type OrgSummary } from "@/lib/types";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
 import {
   ActionLink,
@@ -357,7 +357,9 @@ export function Workspace() {
                                 invite.org_id ??
                                 "Organization invitation"}
                             </strong>
-                            <small>{invite.target}</small>
+                            <small>
+                              c:{invite.handle}.{invite.org_id}
+                            </small>
                           </div>
                           <a href={`/invites/${encodeURIComponent(invite.id)}`}>
                             Review invite →
@@ -571,7 +573,7 @@ function Brand() {
     </Link>
   );
 }
-function OrgCard({ org, onOpen }: { org: Organization; onOpen: () => void }) {
+function OrgCard({ org, onOpen }: { org: OrgSummary; onOpen: () => void }) {
   return (
     <Card>
       <div className="org-row">

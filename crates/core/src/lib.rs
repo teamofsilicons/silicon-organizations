@@ -137,6 +137,15 @@ pub struct Access {
 }
 impl Access {
     pub fn validate(&self) -> Result<()> {
+        // Every policy change is copied to each member's Accounts policy.
+        if [&self.apps, &self.extra_apps, &self.excluded_apps]
+            .iter()
+            .any(|list| list.len() > 1000)
+        {
+            return Err(DomainError::invalid(
+                "An app list can hold at most 1,000 app IDs.",
+            ));
+        }
         for a in self
             .apps
             .iter()
@@ -379,6 +388,14 @@ impl Organization {
             || (a.manage_admins
                 && !t.owner
                 && !self.members.get(target).is_some_and(|m| m.manage_admins))
+    }
+    /// Holding a Silicon's credential is holding its roles, so issuing one needs
+    /// the same authority as removing that member.
+    pub fn can_control_account(&self, actor: &str, target: &str) -> bool {
+        self.capabilities(actor).admin
+            && (actor == target
+                || !self.capabilities(target).admin
+                || self.can_manage_admin(actor, target))
     }
     pub fn can_team(&self, actor: &str, team: &Team, part: &str) -> bool {
         let c = self.capabilities(actor);

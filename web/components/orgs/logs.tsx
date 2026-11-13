@@ -127,14 +127,10 @@ export function Logs({ detail }: { detail: OrgDetail }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((entry, index) => (
-                    <tr key={entry.id ?? index}>
+                  {rows.map((entry) => (
+                    <tr key={entry.id}>
                       <td>
-                        <time>
-                          {date(
-                            entry.at ?? entry.occurred_at ?? entry.created_at,
-                          )}
-                        </time>
+                        <time>{date(entry.occurred_at)}</time>
                       </td>
                       <td>{display(entry.actor)}</td>
                       <td>
@@ -142,11 +138,7 @@ export function Logs({ detail }: { detail: OrgDetail }) {
                         <details>
                           <summary>Details</summary>
                           <pre>
-                            {JSON.stringify(
-                              entry.data ?? entry.details ?? {},
-                              null,
-                              2,
-                            )}
+                            {JSON.stringify(entry.data, null, 2)}
                           </pre>
                         </details>
                       </td>

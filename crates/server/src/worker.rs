@@ -324,22 +324,20 @@ async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) ->
                 org
             );
             app.app().organization_mail(org,&json!({"to_uuid":recipient,"kind":event_kind,"subject":subject,"text_body":body,"linked_accounts":event_kind=="member.removed"||event_kind=="owner.removed"}),&format!("{key}:mail")).await?;
-            let proof = app
-                .app()
-                .issue_app_verification(
-                    &IssueAppVerification {
-                        receiving_app: app.config.ting_app_id.clone(),
-                        scopes: vec!["tings.send".into()],
-                        access_ttl_seconds: Some(300),
-                    },
-                    Some(&format!("{key}:proof:{}", now() / 120)),
-                )
-                .await?;
+            let proof = app_proof(app, "tings.send", key).await?;
             let notification = json!({"type":notifications::wire_type(event_kind)?,"for":recipient,"key":key,"data":{"org_id":org,"org_name":p["org_name"],"details":p["data"],"url":format!("{}/orgs/{}",app.config.public_url,org)},"metadata":{}});
             let removed = event_kind == "member.removed"
                 || (event_kind == "owner.removed" && p["data"]["also_remove"] == true);
             if removed {
-                app.app().organization_account_action(org,recipient,"notify-linked",&json!({"proof_token":proof.proof_token.expose(),"notification":notification}),&format!("{key}:linked")).await?;
+                app.app()
+                    .organization_account_action(
+                        org,
+                        recipient,
+                        "notify-linked",
+                        &json!({"proof_token":proof,"notification":notification}),
+                        &format!("{key}:linked"),
+                    )
+                    .await?;
                 return Ok(());
             }
             let r = app
@@ -348,7 +346,7 @@ async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) ->
                     "{}/v1/tings",
                     app.config.ting_url.trim_end_matches('/')
                 ))
-                .bearer_auth(proof.proof_token.expose())
+                .bearer_auth(&proof)
                 .json(&notification)
                 .send()
                 .await?;
@@ -456,7 +454,7 @@ async fn ingest(app: &App) -> ApiResult<()> {
 }
 async fn expire_votes(app: &App) -> ApiResult<()> {
     let mut tx = app.db.begin().await?;
-    let rows=sqlx::query("SELECT state FROM organizations WHERE state->'votes' != '{}'::jsonb FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
+    let rows=sqlx::query("SELECT state FROM organizations WHERE jsonb_path_exists(state,'$.votes.* ? (@.status == \"open\")') FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
     for row in rows {
         let mut org: Organization = serde_json::from_value(row.get("state")).map_err(internal)?;
         let mut out = Outcome::default();
@@ -465,7 +463,6 @@ async fn expire_votes(app: &App) -> ApiResult<()> {
             org.version += 1;
             save_org(&mut tx, &org).await?;
             effects(
-                app,
                 &mut tx,
                 &org,
                 &out,

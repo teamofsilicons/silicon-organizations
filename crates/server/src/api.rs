@@ -4,7 +4,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/auth/{kind}", post(auth))
         .route("/v1/me", get(me))
-        .route("/v1/orgs", get(orgs).post(create))
+        .route("/v1/orgs", get(me).post(create))
         .route("/v1/creations/status", get(creation_status))
         .route("/v1/orgs/availability/{org}", get(available))
         .route("/v1/orgs/{org}", get(show).patch(update))
@@ -106,16 +106,6 @@ async fn validate_token_replay(app: &App, response: &Value) -> ApiResult<()> {
 }
 async fn me(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
-    let v = home(&app, &a).await?;
-    let enroll_app = app.clone();
-    let token = a.token.clone();
-    let uuid = a.account.uuid.clone();
-    tokio::spawn(async move {
-        let _ = worker::enroll(&enroll_app, &uuid, &token).await;
-    });
-    Ok(Json(v))
-}
-async fn home(app: &App, a: &Actor) -> ApiResult<Value> {
     let linked = app.app().organization_linked_accounts(&a.token).await?;
     let invited_ids: BTreeSet<String> = linked["invitation_ids"]
         .as_array()
@@ -136,7 +126,14 @@ async fn home(app: &App, a: &Actor) -> ApiResult<Value> {
         .collect();
     ids.insert(a.account.uuid.clone());
     let mut organizations = Vec::new();
-    let states: Vec<Value> = sqlx::query_scalar("SELECT state FROM organizations ORDER BY org_id")
+    // Narrow to this caller's orgs in SQL; the loop below remains the authority.
+    let mut targets = vec![a.account.id.to_ascii_lowercase()];
+    targets.extend(a.account.email.as_ref().map(|e| e.to_ascii_lowercase()));
+    let states: Vec<Value> = sqlx::query_scalar("SELECT state FROM organizations o WHERE state->'members' ?| $1 OR EXISTS(SELECT 1 FROM invitations i WHERE i.org_id=o.org_id AND i.status='pending' AND i.expires_at>$2 AND (i.id=ANY($3) OR i.target=ANY($4) OR o.state->'invites'->i.id->>'target_uuid'=ANY($1))) ORDER BY org_id")
+        .bind(ids.iter().collect::<Vec<_>>())
+        .bind(now())
+        .bind(invited_ids.iter().collect::<Vec<_>>())
+        .bind(&targets)
         .fetch_all(&app.db)
         .await?;
     let mut invites = Vec::new();
@@ -168,11 +165,9 @@ async fn home(app: &App, a: &Actor) -> ApiResult<Value> {
             }
         }
     }
-    Ok(json!({"account":a.account,"organizations":organizations,"invites":invites}))
-}
-async fn orgs(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let a = actor(&app, &headers).await?;
-    Ok(Json(home(&app, &a).await?))
+    Ok(Json(
+        json!({"account":a.account,"organizations":organizations,"invites":invites}),
+    ))
 }
 async fn creation_status(
     State(app): State<App>,
@@ -319,7 +314,7 @@ async fn create(
         json!({"name":org.name}),
     );
     outcome.notify("role.changed", &work.uuid, json!({"owner":true}));
-    effects(&app, &mut tx, &org, &outcome, &op.id).await?;
+    effects(&mut tx, &org, &outcome, &op.id).await?;
     let mut result = json!({"org":org,"work_account":work,"switch_account_required":true});
     if let Some(stk) = account_result.get("stk") {
         result["stk"] = stk.clone();
@@ -436,6 +431,15 @@ async fn action(
             }
             let member = field(&body, "member")?.to_owned();
             let m = org.member(&member)?.clone();
+            // A new STK or account link signs in as the target, with its roles.
+            if matches!(action, "silicon_rotate" | "silicon_link")
+                && !org.can_control_account(&a.account.uuid, &member)
+            {
+                return Err(DomainError::forbidden(
+                    "Only someone who could remove this member can rotate its STK or link it to another account.",
+                )
+                .into());
+            }
             let mut out = Outcome::default();
             if action == "silicon_link" {
                 if m.account.kind != "silicon" {
@@ -637,7 +641,7 @@ async fn action(
             .await?;
     }
     save_org(&mut tx, &org).await?;
-    effects(&app, &mut tx, &org, &out, &op.id).await?;
+    effects(&mut tx, &org, &out, &op.id).await?;
     let result = if org.member(&a.account.uuid).is_ok() {
         let mut result = org.visible(&a.account.uuid)?;
         if let Some(extra) = out.response.as_object() {
@@ -683,7 +687,9 @@ async fn replay_action(
             )
             .is_ok()
         } else {
-            caps.admin
+            input["member"]
+                .as_str()
+                .is_some_and(|member| org.can_control_account(actor, member))
         };
         if !allowed {
             return Err(DomainError::forbidden(
@@ -1053,7 +1059,7 @@ async fn answer_invite(
     };
     org.version += 1;
     save_org(&mut tx, &org).await?;
-    effects(&app, &mut tx, &org, &out, &op.id).await?;
+    effects(&mut tx, &org, &out, &op.id).await?;
     finish(&app, &mut tx, &op.id, &result).await?;
     tx.commit().await?;
     worker::drain_authority(&app, &op.id).await?;
@@ -1066,7 +1072,8 @@ async fn logs(
     Query(q): Query<BTreeMap<String, String>>,
 ) -> ApiResult<Response> {
     let a = actor(&app, &headers).await?;
-    let org = load(&app, &handle(&org_id)?).await?;
+    let org_id = handle(&org_id)?;
+    let org = load(&app, &org_id).await?;
     org.member(&a.account.uuid)?;
     let c = org.capabilities(&a.account.uuid);
     if !c.admin && c.team_admins.is_empty() {
@@ -1165,7 +1172,7 @@ async fn logs(
             break;
         }
     }
-    if q.get("format").is_some_and(|s| s == "csv") {
+    if exporting {
         let columns = [
             "id",
             "occurred_at",
@@ -1252,8 +1259,11 @@ async fn report(
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
     let message = field(&body, "message")?;
-    if message.len() > 20000 {
-        return Err(DomainError::invalid("A report must be at most 20,000 characters.").into());
+    if message.len() > 20000 || body["pr"].as_str().is_some_and(|pr| pr.len() > 2048) {
+        return Err(DomainError::invalid(
+            "A report must be at most 20,000 characters and its PR link at most 2,048.",
+        )
+        .into());
     }
     let key = key(&headers)?;
     let op = operation(&app, &a.account.uuid, &key, "reports", &body).await?;
@@ -1277,7 +1287,7 @@ async fn report(
     Ok(Json(r))
 }
 async fn dev_outbox(State(app): State<App>) -> ApiResult<Json<Value>> {
-    if app.config.environment == "production" {
+    if app.config.environment != "development" {
         return Err(DomainError::missing("Route not found.").into());
     }
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'org_id',org_id,'kind',kind,'status',status,'attempts',attempts,'last_error',last_error,'payload',payload) FROM outbox ORDER BY id DESC LIMIT 500").fetch_all(&app.db).await?;
