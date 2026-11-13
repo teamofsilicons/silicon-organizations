@@ -313,7 +313,6 @@ pub async fn enqueue(
     Ok(())
 }
 pub async fn effects(
-    app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &Organization,
     out: &Outcome,
@@ -357,7 +356,6 @@ pub async fn effects(
             .await?;
         }
     }
-    let _ = app;
     Ok(())
 }
 async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
@@ -478,7 +476,8 @@ async fn main() -> anyhow::Result<()> {
         .merge(api::routes())
         .merge(logos::routes())
         .merge(live::routes())
-        .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
+        // JSON only, matching the site proxy; logo uploads read the raw body with their own cap.
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .with_state(state);
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
     let listener = tokio::net::TcpListener::bind(&bind).await?;

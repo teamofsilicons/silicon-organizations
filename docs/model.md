@@ -6,7 +6,7 @@ Accounts owns every Carbon/Silicon identity and its immutable UUID. A work ident
 
 Linked accounts share a sign-in convenience, not data or app memberships. Linking requires control of both identities. A linked group contains at most one personal account, which is main whenever present. Without one, a work account is main. Removing a linked account preserves the others. Org administrators cannot inspect the personal or other work accounts linked to their member.
 
-An org-created Silicon has the org as its sole custodian. Owners and admins act for that custodian. No creator's personal account becomes the Silicon's custodian implicitly.
+An org-created Silicon has the org as its sole custodian. Owners and admins act for that custodian. No creator's personal account becomes the Silicon's custodian implicitly. Rotating a Silicon's STK or requesting an account link for it hands over that Silicon's sign-in and roles, so it needs the authority to remove that member: any admin for an ordinary member, `Manage admins` or ownership for an admin, and ownership for an owner or a `Manage admins` holder. A Silicon admin can always rotate its own.
 
 ## Authority
 

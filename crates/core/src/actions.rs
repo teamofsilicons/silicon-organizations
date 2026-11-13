@@ -27,6 +27,14 @@ fn access(v: &Value) -> Result<Access> {
     a.validate()?;
     Ok(a)
 }
+fn description(v: &Value) -> Result<Option<String>> {
+    match v["description"].as_str() {
+        Some(d) if d.len() > 4000 => Err(DomainError::invalid(
+            "Team descriptions must be at most 4,000 characters.",
+        )),
+        d => Ok(d.map(str::to_owned)),
+    }
+}
 fn admin_change(org: &Organization, actor: &str, target: &str) -> Result<()> {
     require(
         org.can_manage_admin(actor, target),
@@ -112,7 +120,7 @@ fn apply_action_inner(
             let t = Team {
                 id: id.clone(),
                 name: n,
-                description: input["description"].as_str().unwrap_or("").into(),
+                description: description(input)?.unwrap_or_default(),
                 members: BTreeSet::new(),
                 admins: BTreeSet::new(),
                 admin_team: false,
@@ -145,13 +153,8 @@ fn apply_action_inner(
                 }
                 org.teams.get_mut(&id).unwrap().name = n;
             }
-            if let Some(d) = input["description"].as_str() {
-                if d.len() > 4000 {
-                    return Err(DomainError::invalid(
-                        "Team descriptions must be at most 4,000 characters.",
-                    ));
-                }
-                org.teams.get_mut(&id).unwrap().description = d.into();
+            if let Some(d) = description(input)? {
+                org.teams.get_mut(&id).unwrap().description = d;
             }
             if let Some(a) = input["admin_team"].as_bool() {
                 require(
@@ -610,7 +613,8 @@ fn apply_action_inner(
         }
         "invite" => {
             let target = field(input, "target")?.trim().to_lowercase();
-            if !(target.starts_with("c:") || target.contains('@')) {
+            // 320 is the longest valid email address.
+            if target.len() > 320 || !(target.starts_with("c:") || target.contains('@')) {
                 return Err(DomainError::invalid(
                     "Invite a Carbon using an email address or c:id.",
                 ));

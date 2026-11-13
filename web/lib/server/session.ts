@@ -29,6 +29,7 @@ type Session = TokenResponse & {
   expires_at: number;
   refresh_key?: string;
   refresh_expires_at?: number;
+  // Written by releases that marked ended sessions instead of deleting them.
   revoked?: boolean;
 };
 const directory = () =>
@@ -103,6 +104,8 @@ async function save(id: string, session: Session): Promise<void> {
   await writeFile(temporary, await seal(session), { mode: 0o600 });
   await rename(temporary, file);
 }
+const remove = (id: string) =>
+  unlink(join(directory(), `${id}.json`)).catch(() => {});
 async function read(id: string): Promise<Session | null> {
   try {
     return await unseal<Session>(
@@ -217,7 +220,7 @@ export async function accessToken(
     if (!response.ok) {
       const failure = await response.json().catch(() => null);
       if (refreshFailureIsFinal(failure)) {
-        await save(id, { ...session, revoked: true });
+        await remove(id);
         return null;
       }
       throw new Error("Your session could not be refreshed. Please retry.");
@@ -245,17 +248,9 @@ export async function accessToken(
 }
 export async function revokeSession(): Promise<void> {
   const id = await sessionId();
-  if (id)
-    await locked(id, async () => {
-      const session = await read(id);
-      if (session) await save(id, { ...session, revoked: true });
-    });
+  if (id) await locked(id, () => remove(id));
   (await cookies()).delete(SESSION_COOKIE);
 }
 export async function clearFlow(): Promise<void> {
   (await cookies()).delete(FLOW_COOKIE);
-}
-export async function removeSessionFile(id: string): Promise<void> {
-  if (/^[a-f0-9]{64}$/.test(id))
-    await unlink(join(directory(), `${id}.json`)).catch(() => {});
 }

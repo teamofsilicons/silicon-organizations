@@ -716,6 +716,11 @@ function ManageMember({
   const adminTeams = detail.teams.filter(
     (team) => team.admin_team && team.members.includes(member.uuid),
   );
+  // Mirrors the API: removing a member, or signing in as it, needs authority over its role.
+  const canControl =
+    member.uuid === account.uuid ||
+    !memberIsAdmin(member, detail.teams) ||
+    canAdmin;
   return (
     <div className="org-form">
       <Problem error={act.error} />
@@ -890,7 +895,7 @@ function ManageMember({
           </Button>
         </form>
       ) : null}
-      {member.kind === "silicon" ? (
+      {member.kind === "silicon" && canControl ? (
         <form
           className="org-form"
           onSubmit={(event) => {
@@ -940,7 +945,7 @@ function ManageMember({
           </fieldset>
         </form>
       ) : null}
-      {member.kind === "silicon" ? (
+      {member.kind === "silicon" && canControl ? (
         <div className="org-form">
           {!secret && !confirmRotate ? (
             <Button variant="secondary" onClick={() => setConfirmRotate(true)}>
@@ -1029,9 +1034,7 @@ function ManageMember({
           ) : null}
         </div>
       ) : null}
-      {!member.owner &&
-      member.uuid !== account.uuid &&
-      (!memberIsAdmin(member, detail.teams) || canAdmin) ? (
+      {!member.owner && member.uuid !== account.uuid && canControl ? (
         <div className="org-form">
           {confirmRemove ? (
             <>
