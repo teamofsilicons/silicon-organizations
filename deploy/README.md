@@ -2,6 +2,8 @@
 
 Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
+Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
+
 ## Service configuration
 
 Run Accounts and Organizations as separate services with separate PostgreSQL databases. Organizations' API binds to loopback behind the site/reverse proxy. Preserve the Organizations session key and browser session directory across restarts/releases; replacing them signs clients out. Secrets belong in private runtime configuration, never the repository, process arguments, frontend bundle or logs.

@@ -1,0 +1,165 @@
+{
+  "released_at_utc": "2026-11-16T16:22:06.771Z",
+  "public_url": "https://organizations.teamofsilicons.com",
+  "organizations_source_revision": "f004cb441653708aaeff743d063e56f7dae2d36a",
+  "accounts_client_revision": "c9ac7a2e919e132335c725024242458515ac169f",
+  "source_branch": "codex/app-session-integrations",
+  "production_build": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/43903437454",
+  "artifact_draft_tag": "production-build-43903437454-1",
+  "artifact_delivery": "Actions storage quota prevented its artifact upload; the workflow successfully retained the archive and receipt as draft-release assets.",
+  "install_command": "c998340d-e8e0-4292-8009-552d3f88e2d6",
+  "database_migrations_added": false,
+  "host_verification": {
+    "revision": "f004cb441653708aaeff743d063e56f7dae2d36a",
+    "archive_sha256": "0f8025de2e60e9d7eed0bf973696a3ef2c6fba22be7242d7c839aa02c63f8138",
+    "api_sha256": "149a36573fa7b3ae28bc8cdbdffd1577e97c05b425ce354d0e2fcd66320073fd",
+    "previous_release": "/opt/organizations/releases/3d6222ff4081f4afafa494cf48b6d83c63da9026",
+    "session_key_preserved": true,
+    "browser_session_files_preserved": 6,
+    "backup": "20261116T162201Z.dump",
+    "backup_restore_verified": true,
+    "restored_organization_count": 2,
+    "services": {
+      "organizations-api": "active",
+      "organizations-web": "active",
+      "organizations-caddy": "active",
+      "organizations-backup.timer": "active"
+    }
+  },
+  "local_verification": {
+    "rust_workspace": "32 passed; one optional external HTTPS Ting test ignored",
+    "integration_regressions": "Real PostgreSQL and an Accounts stand-in; Briefcase, Write, Calc, DM and a custom app ID; current roles, team/member app policy, removal, audit, idempotency and authentication denials",
+    "clippy": "workspace/all targets passed with warnings denied",
+    "web": "lint, typecheck and 9 tests passed",
+    "installer": "4 tests passed",
+    "cli": "Bundled integrations guide matched the published documentation source"
+  },
+  "live_verification": {
+    "identity": "si:saket-agents",
+    "scope": "Read-only HTTPS production with real Accounts and Write sessions",
+    "checks": [
+      {
+        "check": "real Accounts verifies write session",
+        "passed": true
+      },
+      {
+        "check": "real Accounts verifies silicon-accounts session",
+        "passed": true
+      },
+      {
+        "check": "write session reads its organization context",
+        "status": 200,
+        "passed": true,
+        "organizations_count": 0,
+        "groups_count": 0,
+        "share_targets_count": 0
+      },
+      {
+        "check": "Accounts session uses the same generic integration",
+        "status": 200,
+        "passed": true,
+        "organizations_count": 0,
+        "groups_count": 0,
+        "share_targets_count": 0
+      },
+      {
+        "check": "missing app session",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "Briefcase integration route exists",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "Calc integration route exists",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "DM integration route exists",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "custom app integration route exists",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "Write token cannot impersonate Briefcase",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "Accounts token cannot impersonate Write",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "invalid session rejected",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "ordinary Organizations audience preserved",
+        "status": 401,
+        "passed": true
+      },
+      {
+        "check": "public /readyz",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "check": "public /",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "check": "public /docs/app-integrations",
+        "status": 200,
+        "passed": true
+      }
+    ],
+    "work_account_management": "Tested with real isolated PostgreSQL and an Accounts stand-in; no production organization membership or roles were mutated."
+  },
+  "cli_and_sdk_registry_publication": false,
+  "stability_command": "f869e9b6-f85e-42d4-9d56-5b33570b1d14",
+  "stability_verification": {
+    "services": {
+      "organizations-api": {
+        "MainPID": "656536",
+        "NRestarts": "0",
+        "ActiveState": "active"
+      },
+      "organizations-web": {
+        "MainPID": "656549",
+        "NRestarts": "0",
+        "ActiveState": "active"
+      },
+      "organizations-caddy": {
+        "MainPID": "656564",
+        "NRestarts": "0",
+        "ActiveState": "active"
+      }
+    },
+    "outbox_summary": [
+      "sent|invite_notification|1",
+      "sent|mail|2",
+      "sent|notification|4",
+      "sent|policy|11",
+      "superseded|invite_notification|1"
+    ]
+  },
+  "archive_storage": {
+    "ContentLength": 93191599,
+    "VersionId": "62iHB4dnpSdN1SNj0.MjS3m9gDb02wwH",
+    "Metadata": {
+      "sha256": "0f8025de2e60e9d7eed0bf973696a3ef2c6fba22be7242d7c839aa02c63f8138",
+      "revision": "f004cb441653708aaeff743d063e56f7dae2d36a"
+    },
+    "ServerSideEncryption": "AES256"
+  }
+}
