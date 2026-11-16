@@ -17,6 +17,7 @@ use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
 use std::{collections::BTreeMap, sync::Arc};
 mod api;
+mod briefcase;
 mod live;
 mod logos;
 mod notifications;
@@ -456,6 +457,7 @@ async fn main() -> anyhow::Result<()> {
         accounts: AccountsClient::new(&config.accounts_url)?,
         config: Arc::new(config),
         http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(20))
             .build()?,
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -474,6 +476,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/readyz", get(health))
         .route("/v1/meta", get(meta))
         .merge(api::routes())
+        .merge(briefcase::routes())
         .merge(logos::routes())
         .merge(live::routes())
         // JSON only, matching the site proxy; logo uploads read the raw body with their own cap.

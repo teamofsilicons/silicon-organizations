@@ -356,6 +356,19 @@ async fn action(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
+    action_as(app, org_id, headers, body, a, false).await
+}
+
+/// Shared mutation path: integrations supply an independently verified actor,
+/// then use the same locking, current permissions, recovery and audit logic.
+pub(super) async fn action_as(
+    app: App,
+    org_id: String,
+    headers: HeaderMap,
+    body: Value,
+    a: Actor,
+    from_briefcase: bool,
+) -> ApiResult<Json<Value>> {
     let org_id = handle(&org_id)?;
     let action = field(&body, "action")?;
     // Reject unauthorized updates before creating durable operation metadata.
@@ -395,6 +408,12 @@ async fn action(
     }
     let mut org = locked(&mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
+    if from_briefcase && !org.effective_access(&a.account.uuid)?.allows("briefcase") {
+        return Err(DomainError::forbidden(
+            "Your organization does not allow Briefcase for this work account.",
+        )
+        .into());
+    }
     let resolved_logo = if action == "update" {
         if !org.capabilities(&a.account.uuid).admin {
             return Err(DomainError::forbidden(
