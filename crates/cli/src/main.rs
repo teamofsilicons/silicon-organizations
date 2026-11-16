@@ -541,12 +541,13 @@ async fn main() {
 async fn run() -> AnyResult<()> {
     let cli = Cli::from_arg_matches(&help::command(Cli::command()).get_matches())?;
     if let Command::Docs { topic } = &cli.command {
-        if !["index", "guide", "model", "api"].contains(&topic.as_str()) {
-            return Err(
-                "Unknown documentation topic. Available topics: index, guide, model, api.".into(),
-            );
-        }
-        println!("{}", bundled_docs(topic));
+        let document = silicon_organizations_client::docs::get(topic).ok_or_else(|| {
+            format!(
+                "Unknown documentation topic. Available topics: {}.",
+                silicon_organizations_client::docs::TOPICS.join(", ")
+            )
+        })?;
+        println!("{document}");
         return Ok(());
     }
     let logo_bytes = match &cli.command {
@@ -1524,12 +1525,6 @@ fn csv(v: &Value) -> String {
     }
     s
 }
-fn bundled_docs(topic: &str) -> String {
-    silicon_organizations_client::docs::get(topic)
-        .unwrap_or("Unknown documentation topic. Available topics: index, guide, model, api.")
-        .into()
-}
-
 #[cfg(test)]
 mod logo_tests {
     use super::*;

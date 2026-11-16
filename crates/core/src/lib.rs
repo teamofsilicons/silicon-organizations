@@ -73,6 +73,21 @@ pub fn handle(value: &str) -> Result<String> {
     }
     Ok(s)
 }
+/// A safe, case-sensitive app identifier for integration routes. Accounts
+/// verifies registration and binds the identifier to the live bearer session.
+pub fn integration_app_id(value: &str) -> Result<&str> {
+    if value.is_empty()
+        || value.len() > 80
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    {
+        return Err(DomainError::invalid(
+            "Use the app's exact Accounts app ID: lowercase letters, digits, hyphens or underscores, up to 80 characters.",
+        ));
+    }
+    Ok(value)
+}
 pub fn name(value: &str) -> Result<String> {
     let s = value.trim();
     if s.is_empty() || s.chars().count() > 100 || s.chars().any(char::is_control) {

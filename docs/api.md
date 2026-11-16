@@ -2,9 +2,10 @@
 
 The public API lives under `/v1` at the configured Organizations origin. Authenticate private reads and actions with the selected account's Organizations app token. Use a stable `Idempotency-Key` on mutations. Errors are JSON with `error.code`, `error.message`, and `error.hint`.
 
-The explicitly scoped [Briefcase integration](briefcase-integration.md) uses a
-Briefcase app token under `/v1/integrations/briefcase`. It does not change the
-audience or authority of the ordinary routes below.
+Apps can reuse their own Accounts session through the shared
+[app integration API](app-integrations.md) at `/v1/integrations/{app}` to read
+membership, teams and roles and perform authorized management actions. The
+ordinary routes below require an Organizations token.
 
 | Method and path | Purpose |
 | --- | --- |

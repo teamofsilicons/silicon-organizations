@@ -356,7 +356,7 @@ async fn action(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
-    action_as(app, org_id, headers, body, a, false).await
+    action_as(app, org_id, headers, body, a, None).await
 }
 
 /// Shared mutation path: integrations supply an independently verified actor,
@@ -367,7 +367,7 @@ pub(super) async fn action_as(
     headers: HeaderMap,
     body: Value,
     a: Actor,
-    from_briefcase: bool,
+    integration_app: Option<&str>,
 ) -> ApiResult<Json<Value>> {
     let org_id = handle(&org_id)?;
     let action = field(&body, "action")?;
@@ -395,7 +395,7 @@ pub(super) async fn action_as(
     if let Some(r) = op.response {
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(
-            replay_action(&app, &org_id, &a.account.uuid, &body, r).await?,
+            replay_action(&app, &org_id, &a.account.uuid, &body, r, integration_app).await?,
         ));
     }
     let mut tx = app.db.begin().await?;
@@ -403,16 +403,21 @@ pub(super) async fn action_as(
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(
-            replay_action(&app, &org_id, &a.account.uuid, &body, app.unseal(&r)?).await?,
+            replay_action(
+                &app,
+                &org_id,
+                &a.account.uuid,
+                &body,
+                app.unseal(&r)?,
+                integration_app,
+            )
+            .await?,
         ));
     }
     let mut org = locked(&mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
-    if from_briefcase && !org.effective_access(&a.account.uuid)?.allows("briefcase") {
-        return Err(DomainError::forbidden(
-            "Your organization does not allow Briefcase for this work account.",
-        )
-        .into());
+    if let Some(app_id) = integration_app {
+        integrations::require_access(&org, &a.account.uuid, app_id)?;
     }
     let resolved_logo = if action == "update" {
         if !org.capabilities(&a.account.uuid).admin {
@@ -660,6 +665,11 @@ pub(super) async fn action_as(
             .await?;
     }
     save_org(&mut tx, &org).await?;
+    if let Some(app_id) = integration_app {
+        for event in &mut out.events {
+            event.app = Some(app_id.into());
+        }
+    }
     effects(&mut tx, &org, &out, &op.id).await?;
     let result = if org.member(&a.account.uuid).is_ok() {
         let mut result = org.visible(&a.account.uuid)?;
@@ -684,9 +694,13 @@ async fn replay_action(
     actor: &str,
     input: &Value,
     receipt: Value,
+    integration_app: Option<&str>,
 ) -> ApiResult<Value> {
     let org = load(app, org_id).await?;
     org.member(actor)?;
+    if let Some(app_id) = integration_app {
+        integrations::require_access(&org, actor, app_id)?;
+    }
     let caps = org.capabilities(actor);
     if receipt.get("stk").is_some_and(|v| !v.is_null()) {
         let allowed = if input["action"] == "silicon_create" {

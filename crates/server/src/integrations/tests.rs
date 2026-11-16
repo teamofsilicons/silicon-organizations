@@ -1,0 +1,471 @@
+use super::*;
+use silicon_organizations_client::OrganizationsClient;
+
+struct TestServer {
+    app: App,
+    url: String,
+    client: OrganizationsClient,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let accounts_url = format!("http://{}", listener.local_addr()?);
+    let accounts_task = tokio::spawn(async move { axum::serve(listener, accounts).await.unwrap() });
+    let app = App {
+        db,
+        accounts: AccountsClient::builder()
+            .base_url(&accounts_url)
+            .max_retries(0)
+            .build()?,
+        config: Arc::new(Config {
+            accounts_url,
+            app_secret: "sa_app_local_test".into(),
+            public_url: "http://127.0.0.1".into(),
+            apps_url: "http://127.0.0.1".into(),
+            ting_url: "http://127.0.0.1".into(),
+            ting_app_id: "silicon-organizations".into(),
+            delivery: "local".into(),
+            environment: "test".into(),
+        }),
+        http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?,
+        cipher: Arc::new(Aes256Gcm::new_from_slice(&[0; 32]).unwrap()),
+        catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        live_changes: tokio::sync::broadcast::channel(16).0,
+        live_slots: Arc::new(tokio::sync::Semaphore::new(8)),
+    };
+    let router = routes().merge(api::routes()).with_state(app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let api_task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Ok(TestServer {
+        app,
+        client: OrganizationsClient::new(&url)?,
+        url,
+        tasks: vec![accounts_task, api_task],
+    })
+}
+
+async fn store_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
+    sqlx::query("UPDATE organizations SET state=$2 WHERE org_id=$1")
+        .bind(&org.org_id)
+        .bind(serde_json::to_value(org)?)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+fn client_status(result: silicon_organizations_client::Result<Value>, status: u16) {
+    match result {
+        Err(silicon_organizations_client::Error::Api(error)) => assert_eq!(error.status, status),
+        other => panic!("Expected HTTP {status}, received {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn apps_check_current_membership_roles_policy_and_idempotency() -> anyhow::Result<()> {
+    for app_id in ["briefcase", "write", "calc", "dm", "custom_app"] {
+        check_app(app_id).await?;
+    }
+    Ok(())
+}
+
+async fn check_app(app_id: &str) -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = sqlx::PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let member = uuid::Uuid::new_v4().to_string();
+    let outsider = uuid::Uuid::new_v4().to_string();
+    let accounts = Router::new().route("/v1/userinfo", get(|headers: HeaderMap| async move {
+        let token = bearer(&headers).unwrap_or_default();
+        let (app, uuid) = token.split_once(':').unwrap_or(("wrong", ""));
+        Json(json!({"uuid":uuid,"sub":uuid,"kind":"carbon","id":"c:test.example","membership_id":format!("{app}:{uuid}")}))
+    }));
+    let server = serve(db.clone(), accounts).await?;
+    let app = server.app.clone();
+    let org_id = format!("bc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let mut org = Organization::new(org_id.clone(), "Example".into(), None, now());
+    for (uuid, is_owner) in [(&owner, true), (&member, false)] {
+        org.members.insert(uuid.clone(), serde_json::from_value(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Test member","pfp_url":"","org_id":org_id,"owner":is_owner,"joined_at":now()}))?);
+    }
+    let team_id = uuid::Uuid::new_v4().to_string();
+    org.teams.insert(
+        team_id.clone(),
+        serde_json::from_value(
+            json!({"id":team_id,"name":"Design","members":[member],"admins":[member]}),
+        )?,
+    );
+    sqlx::query(
+        "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
+    )
+    .bind(&org_id)
+    .bind(serde_json::to_value(&org)?)
+    .bind(now())
+    .execute(&db)
+    .await?;
+    let member_client = server.client.with_token(&format!("{app_id}:{member}"));
+    let member_api = member_client.integration(app_id)?;
+    let owner_client = server.client.with_token(&format!("{app_id}:{owner}"));
+    let owner_api = owner_client.integration(app_id)?;
+    let context = member_api.me().await?;
+    assert_eq!(context["account_uuid"], member);
+    assert_eq!(context["organizations"][0]["capabilities"]["admin"], false);
+    assert_eq!(
+        member_api.organization(&org_id).await?["org"]["org_id"],
+        org_id
+    );
+    let mut headers = HeaderMap::new();
+    let auth = |uuid: &str| format!("Bearer {app_id}:{uuid}").parse().unwrap();
+    headers.insert("authorization", auth(&member));
+    let snapshot = me(State(app.clone()), Path(app_id.into()), headers.clone())
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.0))?
+        .0;
+    assert_eq!(
+        snapshot["groups"],
+        json!([
+            format!("organization:{org_id}"),
+            format!("team:{org_id}/{team_id}")
+        ])
+    );
+    headers.insert("authorization", auth(&outsider));
+    assert_eq!(
+        me(State(app.clone()), Path(app_id.into()), headers.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("{:?}", e.0))?
+            .0["organizations"],
+        json!([])
+    );
+    assert!(
+        show(
+            State(app.clone()),
+            Path((app_id.into(), org_id.clone())),
+            headers.clone()
+        )
+        .await
+        .is_err()
+    );
+    // A valid session of a different app cannot be used on this app route.
+    headers.insert(
+        "authorization",
+        format!("Bearer silicon-organizations:{owner}").parse()?,
+    );
+    assert!(
+        me(State(app.clone()), Path(app_id.into()), headers.clone())
+            .await
+            .is_err()
+    );
+    headers.insert("authorization", auth(&member));
+    headers.insert("idempotency-key", uuid::Uuid::new_v4().to_string().parse()?);
+    assert_eq!(
+        action(
+            State(app.clone()),
+            Path((app_id.into(), org_id.clone())),
+            headers.clone(),
+            Json(json!({"action":"admin_set","member":member,"admin":true}))
+        )
+        .await
+        .unwrap_err()
+        .0
+        .status,
+        403
+    );
+    // A team admin cannot create organization-wide teams or issue credentials.
+    headers.insert("idempotency-key", uuid::Uuid::new_v4().to_string().parse()?);
+    assert_eq!(
+        action(
+            State(app.clone()),
+            Path((app_id.into(), org_id.clone())),
+            headers.clone(),
+            Json(json!({"action":"team_create","name":"Engineering"}))
+        )
+        .await
+        .unwrap_err()
+        .0
+        .status,
+        403
+    );
+    headers.insert("authorization", auth(&owner));
+    headers.insert("idempotency-key", uuid::Uuid::new_v4().to_string().parse()?);
+    assert_eq!(
+        action(
+            State(app.clone()),
+            Path((app_id.into(), org_id.clone())),
+            headers.clone(),
+            Json(json!({"action":"silicon_rotate","member":member}))
+        )
+        .await
+        .unwrap_err()
+        .0
+        .status,
+        403
+    );
+    let body = json!({"action":"team_create","name":"Engineering","app_id":"forged-app"});
+    let operation_key = headers["idempotency-key"].to_str()?;
+    let created = owner_api.action(&org_id, &body, operation_key).await?;
+    let replay = owner_api.action(&org_id, &body, operation_key).await?;
+    assert_eq!(created["team"], replay["team"]);
+    let audit: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE org_id=$1")
+        .bind(&org_id)
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(audit, 1);
+    let audit_app: String = sqlx::query_scalar("SELECT app FROM audit_events WHERE org_id=$1")
+        .bind(&org_id)
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(audit_app, app_id);
+    org = load(&app, &org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
+    // App policy combines org grants and team grants, with exclusions winning.
+    org.settings.mode = Mode::Only;
+    org.settings.apps.insert("another-app".into());
+    store_org(&db, &org).await?;
+    assert_eq!(member_api.me().await?["groups"], json!([]));
+    org.teams
+        .get_mut(&team_id)
+        .unwrap()
+        .settings
+        .extra_apps
+        .insert(app_id.into());
+    store_org(&db, &org).await?;
+    assert_eq!(
+        member_api.me().await?["groups"].as_array().unwrap().len(),
+        2
+    );
+    org.teams
+        .get_mut(&team_id)
+        .unwrap()
+        .settings
+        .excluded_apps
+        .insert(app_id.into());
+    store_org(&db, &org).await?;
+    assert_eq!(member_api.me().await?["groups"], json!([]));
+    client_status(member_api.organization(&org_id).await, 403);
+    org.settings = Access::default();
+    org.teams.get_mut(&team_id).unwrap().settings = Access::default();
+    // Role loss changes the view immediately, denies new actions, and removes
+    // privileged state from a recovered receipt rather than replaying old JSON.
+    org.members.get_mut(&owner).unwrap().owner = false;
+    store_org(&db, &org).await?;
+    let recovered = owner_api.action(&org_id, &body, operation_key).await?;
+    assert_eq!(recovered["capabilities"]["admin"], false);
+    client_status(
+        owner_api
+            .action(&org_id, &body, &uuid::Uuid::new_v4().to_string())
+            .await,
+        403,
+    );
+    org.members.get_mut(&owner).unwrap().owner = true;
+    // The app policy is checked under the mutation lock and on saved results,
+    // independently of the integration handler's earlier authorization read.
+    org.members
+        .get_mut(&owner)
+        .unwrap()
+        .settings
+        .excluded_apps
+        .insert(app_id.into());
+    store_org(&db, &org).await?;
+    let verified_owner = || Actor {
+        account: org.members[&owner].account.clone(),
+        token: format!("{app_id}:{owner}"),
+    };
+    for replay in [true, false] {
+        let mut request_headers = headers.clone();
+        if !replay {
+            request_headers.insert("idempotency-key", uuid::Uuid::new_v4().to_string().parse()?);
+        }
+        let error = api::action_as(
+            app.clone(),
+            org_id.clone(),
+            request_headers,
+            body.clone(),
+            verified_owner(),
+            Some(app_id),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0.status, 403);
+    }
+    org.members
+        .get_mut(&owner)
+        .unwrap()
+        .settings
+        .excluded_apps
+        .clear();
+    org.teams.get_mut(&team_id).unwrap().members.remove(&member);
+    org.teams.get_mut(&team_id).unwrap().admins.remove(&member);
+    sqlx::query("UPDATE organizations SET state=$2 WHERE org_id=$1")
+        .bind(&org_id)
+        .bind(serde_json::to_value(&org)?)
+        .execute(&db)
+        .await?;
+    headers.insert("authorization", auth(&member));
+    assert_eq!(
+        me(State(app.clone()), Path(app_id.into()), headers.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("{:?}", e.0))?
+            .0["groups"],
+        json!([format!("organization:{org_id}")])
+    );
+    org.members
+        .get_mut(&member)
+        .unwrap()
+        .settings
+        .excluded_apps
+        .insert(app_id.into());
+    sqlx::query("UPDATE organizations SET state=$2 WHERE org_id=$1")
+        .bind(&org_id)
+        .bind(serde_json::to_value(&org)?)
+        .execute(&db)
+        .await?;
+    assert_eq!(
+        me(State(app.clone()), Path(app_id.into()), headers.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("{:?}", e.0))?
+            .0["groups"],
+        json!([])
+    );
+    assert!(
+        show(
+            State(app.clone()),
+            Path((app_id.into(), org_id.clone())),
+            headers
+        )
+        .await
+        .is_err()
+    );
+    // App exclusions are specific to the calling app. Another allowed app
+    // still sees the same work identity's organization.
+    let other = server.client.with_token(&format!("another-app:{member}"));
+    assert_eq!(
+        other.integration("another-app")?.me().await?["groups"],
+        json!([format!("organization:{org_id}")])
+    );
+    org.members
+        .get_mut(&member)
+        .unwrap()
+        .settings
+        .excluded_apps
+        .clear();
+    org.members.get_mut(&member).unwrap().removed_at = Some(now());
+    store_org(&db, &org).await?;
+    assert_eq!(member_api.me().await?["groups"], json!([]));
+    client_status(member_api.organization(&org_id).await, 403);
+    Ok(())
+}
+
+#[test]
+fn only_live_userinfo_for_the_exact_app_and_account_is_accepted() {
+    let uuid = "e8c5e4e0-e951-4c6d-b5e9-2452c7df1a10";
+    let mut value = json!({"uuid":uuid,"sub":uuid,"id":"c:ada.example","kind":"carbon","membership_id":format!("briefcase:{uuid}")});
+    assert!(account_from_userinfo(&value, "briefcase").is_ok());
+    value["membership_id"] = format!("silicon-organizations:{uuid}").into();
+    assert!(account_from_userinfo(&value, "briefcase").is_err());
+    value["membership_id"] = format!("briefcase:{uuid}").into();
+    value["sub"] = "another-account".into();
+    assert!(account_from_userinfo(&value, "briefcase").is_err());
+    value["sub"] = uuid.into();
+    for app_id in ["write", "calc", "dm", "custom_app"] {
+        value["membership_id"] = format!("{app_id}:{uuid}").into();
+        for kind in ["carbon", "silicon"] {
+            value["kind"] = kind.into();
+            assert!(account_from_userinfo(&value, app_id).is_ok());
+            assert!(account_from_userinfo(&value, "briefcase").is_err());
+        }
+    }
+    value["membership_id"] = format!("write:{uuid}").into();
+    value["kind"] = "organization".into();
+    assert!(account_from_userinfo(&value, "write").is_err());
+}
+
+#[tokio::test]
+async fn http_authentication_fails_closed_and_preserves_the_organizations_audience()
+-> anyhow::Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let redirected = Arc::new(AtomicUsize::new(0));
+    let redirect_counter = redirected.clone();
+    let accounts = Router::new()
+        .route("/v1/userinfo", get(|headers: HeaderMap| async move {
+            match bearer(&headers).as_deref() {
+                Some("revoked" | "expired" | "disabled") => (StatusCode::UNAUTHORIZED, Json(json!({"error":"invalid_token"}))).into_response(),
+                Some("denied") => (StatusCode::FORBIDDEN, Json(json!({"error":"access_removed"}))).into_response(),
+                Some("outage") => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"unavailable"}))).into_response(),
+                Some("malformed") => (StatusCode::OK, "not json").into_response(),
+                Some("redirect") => (StatusCode::TEMPORARY_REDIRECT, [("location", "/must-not-follow")]).into_response(),
+                // This is a valid Write session for a Silicon account. The
+                // integration must reject it when the path asks for Briefcase.
+                _ => Json(json!({"uuid":"e8c5e4e0-e951-4c6d-b5e9-2452c7df1a10","sub":"e8c5e4e0-e951-4c6d-b5e9-2452c7df1a10","kind":"silicon","id":"si:test.example","membership_id":"write:e8c5e4e0-e951-4c6d-b5e9-2452c7df1a10"})).into_response(),
+            }
+        }))
+        .route("/must-not-follow", get(move || {
+            redirect_counter.fetch_add(1, Ordering::SeqCst);
+            async { StatusCode::OK }
+        }))
+        .route("/v1/internal/organizations/actor", post(|| async {
+            (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_wrong_audience","message":"Organizations session required"}})))
+        }));
+    // All these requests must fail before a database read is possible.
+    let db = PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/unused")?;
+    let server = serve(db, accounts).await?;
+    let http = reqwest::Client::new();
+    let url = format!("{}/v1/integrations/briefcase/me", server.url);
+    for (token, status, code) in [
+        (None, 401, "authentication_required"),
+        (Some("revoked"), 401, "app_session_ended"),
+        (Some("expired"), 401, "app_session_ended"),
+        (Some("disabled"), 401, "app_session_ended"),
+        (Some("denied"), 401, "app_session_ended"),
+        (Some("outage"), 503, "accounts_unavailable"),
+        (Some("malformed"), 503, "accounts_unavailable"),
+        (Some("redirect"), 503, "accounts_unavailable"),
+        (Some("write-session"), 401, "app_session_required"),
+    ] {
+        let mut request = http.get(&url).header("x-app-id", "briefcase");
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
+        assert_eq!(response.status().as_u16(), status, "{token:?}");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.json::<Value>().await?["error"]["code"], code);
+    }
+    assert_eq!(redirected.load(Ordering::SeqCst), 0);
+    client_status(server.client.with_token("write-session").me().await, 401);
+    Ok(())
+}
+#[test]
+fn integration_does_not_issue_credentials_or_use_org_actor_tokens() {
+    for action in [
+        "silicon_create",
+        "silicon_rotate",
+        "silicon_link",
+        "owner_offer",
+        "leave",
+    ] {
+        assert!(!allowed_action(action));
+    }
+    for action in [
+        "team_create",
+        "team_member_remove",
+        "team_admin_set",
+        "admin_set",
+        "invite",
+    ] {
+        assert!(allowed_action(action));
+    }
+}

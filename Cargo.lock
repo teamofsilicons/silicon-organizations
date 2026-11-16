@@ -2664,6 +2664,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "silicon-accounts-client",
+ "silicon-organizations-client",
  "silicon-organizations-core",
  "silicon-ting-client",
  "sqlx",

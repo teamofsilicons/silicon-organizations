@@ -7,6 +7,7 @@ The Carbon-maintained [product contract](understanding/UNDERSTANDING.md) defines
 - [Command guide](docs/guide.md)
 - [Identity and permission model](docs/model.md)
 - [API and Rust client](docs/api.md)
+- [Organizations inside other apps](docs/app-integrations.md)
 - [Local development](docs/development.md)
 - [Implementation boundaries](docs/implementation-plan.md)
 

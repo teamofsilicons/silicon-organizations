@@ -116,7 +116,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
             "Reports are queued durably to the maintainers named by the product contract. Include reproducible steps and an optional pull-request link; omit private tokens and unrelated personal information."
         }
         "docs" => {
-            "Documentation is bundled inside this CLI and the Rust package and works offline. Topics: index, guide, model, api. The guide relates the CLI, site and public API workflows."
+            "Documentation is bundled inside this CLI and the Rust package and works offline. Topics: index, guide, model, api, integrations. The integrations guide explains how apps reuse their Accounts sessions for organization membership and management."
         }
         "action" => {
             "Call any documented public org action. The server enforces the same role rules as dedicated commands. See docs api for JSON fields. Internal Accounts service bridges are intentionally unavailable."
