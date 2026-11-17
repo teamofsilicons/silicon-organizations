@@ -469,3 +469,166 @@ fn integration_does_not_issue_credentials_or_use_org_actor_tokens() {
         assert!(allowed_action(action));
     }
 }
+
+#[tokio::test]
+async fn publishing_grants_follow_current_teams_and_service_credentials() -> anyhow::Result<()> {
+    use base64::Engine;
+    use silicon_organizations_core::{Permission, ResourceKind};
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let member = uuid::Uuid::new_v4().to_string();
+    let accounts=Router::new()
+      .route("/v1/userinfo",get(|headers:HeaderMap|async move{
+        let token=bearer(&headers).unwrap_or_default();let (aud,id)=token.split_once(':').unwrap_or(("wrong",""));
+        Json(json!({"uuid":id,"sub":id,"kind":"carbon","id":"c:publisher","membership_id":format!("{aud}:{id}")}))
+      }))
+      .route("/v1/apps/{id}",get(|Path(id):Path<String>,h:HeaderMap|async move{
+        let expected=format!("Basic {}",base64::engine::general_purpose::STANDARD.encode(format!("{id}:service-fixture")));
+        if h.get("authorization").and_then(|h|h.to_str().ok())!=Some(expected.as_str()){return Err(axum::http::StatusCode::UNAUTHORIZED)}
+        Ok(Json(json!({"app_id":id,"status":"active"})))
+      }))
+      .route("/v1/accounts/{id}",get(|Path(id):Path<String>|async move{Json(json!({"uuid":id,"id":"c:publisher","kind":"carbon","status":"active"}))}));
+    let server = serve(db.clone(), accounts).await?;
+    let id = format!("pub-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let team = uuid::Uuid::new_v4().to_string();
+    let mut org = Organization::new(id.clone(), "Publishing".into(), None, now());
+    for (uuid, is_owner) in [(&owner, true), (&member, false)] {
+        org.members.insert(uuid.clone(),serde_json::from_value(json!({"uuid":uuid,"id":"c:publisher","kind":"carbon","display_name":"Publisher","pfp_url":"","org_id":id,"owner":is_owner,"joined_at":now()}))?);
+    }
+    org.teams.insert(
+        team.clone(),
+        serde_json::from_value(json!({"id":team,"name":"Drafts","members":[member],"admins":[]}))?,
+    );
+    sqlx::query(
+        "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
+    )
+    .bind(&id)
+    .bind(serde_json::to_value(&org)?)
+    .bind(now())
+    .execute(&db)
+    .await?;
+    let http = reqwest::Client::new();
+    let root = format!("{}/v1/integrations/developer", server.url);
+    let policy = json!({"action":"publishing_policy_update","publishing_policy":{"grants":[{"subject":{"type":"team","id":team},"resources":["apps","interfaces","cells"],"permissions":["create","edit"]}]}});
+    let action_url = format!("{root}/orgs/{id}/actions");
+    assert_eq!(
+        http.post(&action_url)
+            .bearer_auth(format!("developer:{member}"))
+            .header("idempotency-key", uuid::Uuid::new_v4().to_string())
+            .json(&policy)
+            .send()
+            .await?
+            .status(),
+        403
+    );
+    let response = http
+        .post(&action_url)
+        .bearer_auth(format!("developer:{owner}"))
+        .header("idempotency-key", uuid::Uuid::new_v4().to_string())
+        .json(&policy)
+        .send()
+        .await?;
+    assert!(response.status().is_success(), "{}", response.text().await?);
+    let context: PublishingContext = http
+        .get(format!("{root}/publishing"))
+        .bearer_auth(format!("developer:{member}"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert!(context.allows(
+        &id,
+        ResourceKind::Apps,
+        &ResourcePolicy::default(),
+        Permission::Create
+    ));
+    assert!(!context.allows(
+        &id,
+        ResourceKind::Apps,
+        &ResourcePolicy::default(),
+        Permission::Publish
+    ));
+    let direct: ResourcePolicy = serde_json::from_value(
+        json!({"grants":[{"subject":{"type":"account","id":member},"permissions":["manage"]}]}),
+    )?;
+    assert!(context.allows(&id, ResourceKind::Cells, &direct, Permission::Manage));
+    assert!(context.allows(&id, ResourceKind::Apps, &direct, Permission::Publish));
+    let service_url = format!(
+        "{}/v1/integrations/silicon-cells/publishing/accounts/{member}",
+        server.url
+    );
+    assert_eq!(
+        http.get(&service_url)
+            .basic_auth("silicon-cells", Some("wrong"))
+            .send()
+            .await?
+            .status(),
+        403
+    );
+    assert_eq!(
+        http.get(&service_url)
+            .basic_auth("silicon-apps", Some("service-fixture"))
+            .send()
+            .await?
+            .status(),
+        403
+    );
+    let current: PublishingContext = http
+        .get(&service_url)
+        .basic_auth("silicon-cells", Some("service-fixture"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(current.allows(
+        &id,
+        ResourceKind::Cells,
+        &ResourcePolicy::default(),
+        Permission::Create
+    ));
+    assert!(!current.allows(&id, ResourceKind::Apps, &direct, Permission::Manage));
+    org = load(&server.app, &id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
+    org.teams.get_mut(&team).unwrap().members.remove(&member);
+    store_org(&db, &org).await?;
+    let current: PublishingContext = http
+        .get(format!("{root}/publishing"))
+        .bearer_auth(format!("developer:{member}"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert!(!current.allows(
+        &id,
+        ResourceKind::Apps,
+        &ResourcePolicy::default(),
+        Permission::Create
+    ));
+    assert!(current.allows(&id, ResourceKind::Apps, &direct, Permission::Manage));
+    org.members.remove(&member);
+    store_org(&db, &org).await?;
+    let current: PublishingContext = http
+        .get(&service_url)
+        .basic_auth("silicon-cells", Some("service-fixture"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert!(!current.allows(&id, ResourceKind::Cells, &direct, Permission::Manage));
+    assert_eq!(
+        http.get(format!("{root}/publishing"))
+            .bearer_auth(format!("silicon-apps:{owner}"))
+            .send()
+            .await?
+            .status(),
+        401
+    );
+    // The isolated suite retains unique fixtures, including immutable audit rows.
+    Ok(())
+}

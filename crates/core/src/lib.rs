@@ -1,6 +1,10 @@
 //! Organizations' domain model and authority rules. Identity and credentials live in Accounts.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use silicon_publishing_policy::{
+    Context as PublishingContext, OrganizationContext, Permission, PublishingPolicy, ResourceKind,
+    ResourcePolicy, Subject,
+};
 use std::collections::{BTreeMap, BTreeSet};
 pub const APP_ID: &str = "silicon-organizations";
 pub const ACCOUNTS_APP_ID: &str = "silicon-accounts";
@@ -299,6 +303,8 @@ pub struct Organization {
     #[serde(default)]
     pub settings: Access,
     #[serde(default)]
+    pub publishing_policy: PublishingPolicy,
+    #[serde(default)]
     pub admin_team_permissions: TeamPermissions,
     #[serde(default)]
     pub members: BTreeMap<String, Member>,
@@ -331,6 +337,7 @@ impl Organization {
             created_at: now,
             version: 0,
             settings: Access::default(),
+            publishing_policy: PublishingPolicy::default(),
             admin_team_permissions: TeamPermissions::default(),
             members: BTreeMap::new(),
             teams: BTreeMap::new(),
@@ -348,6 +355,53 @@ impl Organization {
                     "This work account is not a current member of this organization.",
                 )
             })
+    }
+    pub fn publishing_context(&self, actor: &str) -> Result<OrganizationContext> {
+        self.member(actor)?;
+        let admin = self.capabilities(actor).admin;
+        let teams = self
+            .teams
+            .values()
+            .filter(|t| t.members.contains(actor))
+            .map(|t| t.id.clone())
+            .collect();
+        let access = self.effective_access(actor)?;
+        let permissions = ResourceKind::ALL
+            .into_iter()
+            .filter(|kind| access.allows(kind.app_id()))
+            .map(|kind| {
+                (
+                    kind,
+                    if admin {
+                        Permission::ALL.into_iter().collect()
+                    } else {
+                        self.publishing_policy.permissions(actor, &teams, kind)
+                    },
+                )
+            })
+            .collect();
+        Ok(OrganizationContext {
+            org_id: self.org_id.clone(),
+            name: self.name.clone(),
+            logo_url: self.logo_url.clone(),
+            admin,
+            teams,
+            permissions,
+        })
+    }
+    pub fn validate_publishing_subject(&self, subject: &Subject) -> Result<()> {
+        match subject {
+            Subject::Account(uuid) => {
+                self.member(uuid)?;
+            }
+            Subject::Team(id) if self.teams.contains_key(id) => {}
+            Subject::Team(_) => {
+                return Err(DomainError::invalid(
+                    "Choose a current team in this organization.",
+                ));
+            }
+        }
+        Ok(())
     }
     pub fn capabilities(&self, uuid: &str) -> Capabilities {
         let Ok(m) = self.member(uuid) else {

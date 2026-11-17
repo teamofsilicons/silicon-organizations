@@ -14,3 +14,9 @@ The Carbon-maintained [product contract](understanding/UNDERSTANDING.md) defines
 The Rust workspace contains the domain model, PostgreSQL API, stateless client and CLI. `web/` contains the Silicon UI management site. The command and Accounts app ID are both `silicon-organizations`.
 
 Build with `cargo build --workspace`. See the development guide for the isolated Accounts/PostgreSQL/Ting environment and the checks required before claiming release readiness. Local data, service credentials, sessions and raw logs remain under ignored `.dev/`.
+
+### Publishing integrations
+
+The shared `crates/publishing` evaluator is vendored by Apps, Accounts, Interfaces and Cells. `GET /v1/integrations/{app}/publishing` requires that app’s live Accounts token. Organization admins use `publishing_policy_update` through `/v1/integrations/{app}/orgs/{id}/actions` with `{publishing_policy:{grants:[...]}}`; `GET .../publishing-policy` reads it and `POST .../publishing-policy/validate` checks resource subjects. A grant names an account UUID or team ID, resource kinds (`apps`, `interfaces`, `cells`; empty means all) and Create/Read/Edit/Publish/Manage permissions. Resource grants cannot Create. Membership and product exclusions apply before grants.
+
+`GET /v1/integrations/{service}/publishing/accounts/{uuid}` is reserved for `silicon-apps`, `silicon-interfaces` and `silicon-cells` using their own Accounts-verified Basic credentials. It returns only that product’s permissions and supports revocation checks during background work. This endpoint is not a user-token or browser API.

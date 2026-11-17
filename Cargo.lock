@@ -2642,6 +2642,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "silicon-publishing-policy",
  "thiserror",
  "url",
  "uuid",
@@ -2675,6 +2676,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "silicon-publishing-policy"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

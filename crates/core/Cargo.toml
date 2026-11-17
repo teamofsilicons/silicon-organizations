@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 description = "Silicon Organizations domain rules for membership, governance, teams and app access"
 [dependencies]
+silicon-publishing-policy = { path = "../publishing" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

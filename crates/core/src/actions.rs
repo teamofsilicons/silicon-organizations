@@ -77,6 +77,37 @@ fn apply_action_inner(
     let action = field(input, "action")?;
     let mut out = Outcome::default();
     match action {
+        "publishing_policy_update" => {
+            require(
+                c.admin,
+                "Only organization owners and admins can change publishing permissions.",
+            )?;
+            let policy: PublishingPolicy = serde_json::from_value(
+                input
+                    .get("publishing_policy")
+                    .cloned()
+                    .ok_or_else(|| DomainError::invalid("Supply publishing_policy."))?,
+            )
+            .map_err(|_| {
+                DomainError::invalid(
+                    "Supply valid publishing grants for apps, interfaces or cells.",
+                )
+            })?;
+            policy.validate().map_err(DomainError::invalid)?;
+            for grant in &policy.grants {
+                org.validate_publishing_subject(
+                    grant.subject.as_ref().expect("validated grant subject"),
+                )?;
+            }
+            org.publishing_policy = policy;
+            out.event(
+                "org.publishing_policy_updated",
+                actor,
+                None,
+                None,
+                input.clone(),
+            );
+        }
         "update" => {
             if input
                 .get("org_id")
