@@ -27,6 +27,7 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
             .max_retries(0)
             .build()?,
         config: Arc::new(Config {
+            contacts_url: reqwest::Url::parse(&accounts_url)?,
             accounts_url,
             app_secret: "sa_app_local_test".into(),
             public_url: "http://127.0.0.1".into(),
@@ -416,6 +417,7 @@ async fn http_authentication_fails_closed_and_preserves_the_organizations_audien
             redirect_counter.fetch_add(1, Ordering::SeqCst);
             async { StatusCode::OK }
         }))
+        .route("/v1/oauth/introspect", post(|| async { Json(json!({"active":false})) }))
         .route("/v1/internal/organizations/actor", post(|| async {
             (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_wrong_audience","message":"Organizations session required"}})))
         }));

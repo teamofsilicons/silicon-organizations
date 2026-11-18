@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Plus, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Plus } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
+import { PeoplePicker, PersonLabel, MemberLabel } from "./people";
+import { usePerson, useSavedPeople, type Person } from "@/lib/people";
 import wizard from "./members-wizard.module.css";
 import { WizardSteps } from "./wizard-steps";
 import { useAction } from "@/lib/api";
@@ -52,10 +54,11 @@ export function Members({
     detail.members.find((member) => member.uuid === editingId) ?? null;
   const caps = detail.capabilities;
   const canInvite = caps.owner || caps.admin || caps.team_admins.length > 0;
+  const saved = useSavedPeople();
   const members = detail.members.filter(
     (member) =>
       !member.removed_at &&
-      `${member.id} ${member.display_name}`
+      `${member.id} ${member.display_name} ${saved.data?.[member.uuid]?.display_name ?? ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
@@ -108,10 +111,8 @@ export function Members({
         <ul className="org-list">
           {members.map((member) => (
             <li key={member.uuid} className="org-row">
-              <Users size={20} />
               <div className="org-row-text">
-                <strong>{member.display_name}</strong>
-                <small>{member.id}</small>
+                <MemberLabel member={member}/>
                 <div className="org-tags">
                   <Tag>{member.kind === "carbon" ? "Carbon" : "Silicon"}</Tag>
                   {member.owner ? (
@@ -143,7 +144,7 @@ export function Members({
             {detail.invites.map((invite) => (
               <div key={invite.id} className="org-row">
                 <div className="org-row-text">
-                  <strong>{invite.target}</strong>
+                  {invite.target_uuid && saved.data?.[invite.target_uuid] ? <PersonLabel person={saved.data[invite.target_uuid]!}/> : <strong>{invite.target}</strong>}
                   <small>
                     c:{invite.handle}.{detail.org.org_id} · {invite.status}
                   </small>
@@ -238,7 +239,7 @@ export function Members({
       >
         <DialogContent
           className="org-member-dialog"
-          title={`Manage ${editing?.display_name ?? "member"}`}
+          title={`Manage ${(editing && saved.data?.[editing.uuid]?.display_name) || editing?.display_name || "member"}`}
           description={editing?.id ?? undefined}
         >
           {editing ? (
@@ -313,6 +314,9 @@ function AddMember({
     }
   }, [step]);
   const [target, setTarget] = useState("");
+  const [picked, setPicked] = useState<Person | null>(null);
+  const exact = usePerson(target, !picked);
+  const recipient = picked ?? (exact.person?.kind === "carbon" && !exact.person.id.includes(".") ? exact.person : undefined);
   const [handle, setHandle] = useState("");
   const [handleDirty, setHandleDirty] = useState(false);
   const [name, setName] = useState("");
@@ -395,7 +399,7 @@ function AddMember({
         void action
           .mutateAsync({
             action: kind === "carbon" ? "invite" : "silicon_create",
-            ...(kind === "carbon" ? { target } : { display_name: name }),
+            ...(kind === "carbon" ? { target, ...(recipient && !target.includes("@") ? {target_uuid:recipient.uuid} : {}) } : { display_name: name }),
             handle,
             teams,
             team_admins: teamAdmins,
@@ -437,12 +441,12 @@ function AddMember({
                 : "Give this Silicon a name and its own work identity."}
             </p>
             {kind === "carbon" ? (
-              <Input
+              <PeoplePicker kind="carbon" personal allowEmail selected={picked}
                 id="add-member-identity"
                 label="Email or c:id"
                 value={target}
-                onChange={(event) => {
-                  const next = event.target.value;
+                onChange={(next, person) => {
+                  setPicked(person ?? null);
                   setTarget(next);
                   if (!handleDirty)
                     setHandle(
@@ -550,7 +554,8 @@ function AddMember({
           <div className={wizard.review}>
             <div>
               <span>{kind === "carbon" ? "Invite" : "Name"}</span>
-              <strong>{kind === "carbon" ? target : name}</strong>
+              {kind === "carbon" && recipient ? <PersonLabel person={recipient}/> : <strong>{kind === "carbon" ? target : name}</strong>}
+              {kind === "carbon" && recipient && target.includes("@") && <small>{target}</small>}
             </div>
             <div>
               <span>Work account</span>
@@ -683,6 +688,8 @@ function ManageMember({
   const [timezone, setTimezone] = useState(member.timezone ?? "");
   const [picture, setPicture] = useState(member.pfp_url ?? "");
   const [personalId, setPersonalId] = useState("");
+  const [linkPerson,setLinkPerson] = useState<Person | null>(null);
+  const exactLink = usePerson(personalId, !linkPerson);
   const [requestedLink, setRequestedLink] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const secretArea = useRef<HTMLDivElement>(null);
@@ -904,6 +911,7 @@ function ManageMember({
               action: "silicon_link",
               member: member.uuid,
               target_id: personalId,
+              target_uuid: (linkPerson ?? exactLink.person)?.uuid,
             }).then((result) => {
               if (result?.request_id)
                 setRequestedLink(
@@ -921,11 +929,12 @@ function ManageMember({
               They must approve in Accounts before either account is linked.
               Their apps and history stay separate.
             </p>
-            <Input
+            <PeoplePicker kind="silicon" personal selected={linkPerson}
               label="Personal Silicon ID"
               value={personalId}
-              onChange={(event) => {
-                setPersonalId(event.target.value.toLowerCase());
+              onChange={(raw,person) => {
+                setLinkPerson(person ?? null);
+                setPersonalId(raw.toLowerCase());
                 setRequestedLink(null);
                 setNotice("");
               }}

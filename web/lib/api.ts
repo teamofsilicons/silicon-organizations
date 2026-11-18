@@ -72,6 +72,7 @@ export function useAction<T = unknown>(path: string) {
     },
     gcTime: 0,
     onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["people"] });
       key.current = null;
       void client.invalidateQueries({ queryKey: ["org"] });
       void client.invalidateQueries({ queryKey: ["me"] });

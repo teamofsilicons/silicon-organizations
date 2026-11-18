@@ -232,7 +232,11 @@ async fn publishing_policy(
     let actor = actor(&app, &headers, &app_id).await?;
     let org = load(&app, &handle(&id)?).await?;
     require_access(&org, &actor.account.uuid, &app_id)?;
-    if !org.capabilities(&actor.account.uuid).admin {
+    policy_view(&org, &actor.account.uuid)
+}
+
+pub(super) fn policy_view(org: &Organization, actor: &str) -> ApiResult<Json<Value>> {
+    if !org.capabilities(actor).admin {
         return Err(DomainError::forbidden(
             "Only organization owners and admins can inspect publishing settings.",
         )

@@ -24,6 +24,7 @@ import {
   LogOut,
   ArrowLeftRight,
   BookOpen,
+  ContactRound,
   ArrowRight,
   Check,
 } from "lucide-react";
@@ -41,6 +42,8 @@ import {
   Problem,
   Tag,
 } from "./parts";
+import { Contacts } from "./contacts";
+import { MemberLabel } from "./people";
 import { Members } from "./members";
 import { Teams } from "./teams";
 import { Governance } from "./governance";
@@ -207,13 +210,15 @@ export function Workspace() {
         ) : (
           <Link
             href="/"
-            aria-current="page"
+            aria-current={requestedTab==="contacts" ? undefined : "page"}
             onClick={(event) => navigate(event, "/")}
           >
             <Building2 size={18} aria-hidden="true" />
             Your organizations
           </Link>
         )}
+        <Link href="/?section=contacts" aria-current={requestedTab==="contacts" ? "page" : undefined}
+          onClick={event=>navigate(event,"/?section=contacts")}><ContactRound size={18} aria-hidden="true"/>Contacts</Link>
       </nav>
       <div className="org-sidebar-foot">
         {selected ? (
@@ -300,7 +305,7 @@ export function Workspace() {
         <aside className="org-sidebar">{navigation}</aside>
         <main className="org-main" id="main" tabIndex={-1}>
           <div className="org-content">
-            {!selected ? (
+            {requestedTab === "contacts" ? <Contacts key={account.uuid}/> : !selected ? (
               <>
                 <Heading
                   title="Your organizations"
@@ -448,7 +453,7 @@ export function Workspace() {
                           .map((member) => (
                             <div className="org-row" key={member.uuid}>
                               <div className="org-row-text">
-                                <strong>{member.display_name}</strong>
+                                <MemberLabel member={member}/>
                                 <small>{member.id}</small>
                               </div>
                               <Tag>

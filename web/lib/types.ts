@@ -68,6 +68,7 @@ export interface Invite {
   org_id?: string;
   org_name?: string;
   target: string;
+  target_uuid?: string | null;
   handle: string;
   teams: string[];
   team_admins: string[];

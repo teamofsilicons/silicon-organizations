@@ -1,0 +1,71 @@
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  vertical-align: middle;
+}
+.identity {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.identity small,
+.menu small {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.avatar {
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: 0 0 2.25rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.picker {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.menu {
+  padding: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  max-height: 12rem;
+  overflow-y: auto;
+}
+.menu ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.menu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.45rem;
+  cursor: pointer;
+  border-radius: 0.45rem;
+}
+.menu li:hover,
+.menu li[aria-selected="true"] {
+  background: var(--surface-muted);
+}
+.preview {
+  padding-block: 0.3rem;
+}

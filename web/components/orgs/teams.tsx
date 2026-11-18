@@ -1,4 +1,5 @@
 "use client";
+import { MemberPicker, MemberLabel } from "./people";
 import { useState } from "react";
 import { Plus, Layers3 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
@@ -11,7 +12,6 @@ import {
   Heading,
   Input,
   Checkbox,
-  Select,
   Problem,
   Tag,
   PolicyFields,
@@ -204,8 +204,7 @@ function TeamDetail({
           .map((member) => (
             <div className="org-row" key={member.uuid}>
               <div className="org-row-text">
-                <strong>{member.display_name}</strong>
-                <small>{member.id}</small>
+                <MemberLabel member={member}/>
                 {team.admins.includes(member.uuid) ? (
                   <Tag>Team admin</Tag>
                 ) : null}
@@ -250,23 +249,8 @@ function TeamDetail({
       </div>
       {canMembers ? (
         <div className="org-form">
-          <Select
-            label="Add an org member"
-            value={add}
-            onValueChange={(value) => {
-              setAdd(value);
-              setMemberNotice("");
-            }}
-            options={detail.members
-              .filter(
-                (member) =>
-                  !member.removed_at && !team.members.includes(member.uuid),
-              )
-              .map((member) => ({
-                value: member.uuid,
-                label: `${member.display_name} · ${member.id}`,
-              }))}
-          />
+          <MemberPicker label="Add an org member" org={detail.org.org_id} members={detail.members}
+            value={add} excludeTeam={team.id} onChange={value => { setAdd(value); setMemberNotice(""); }}/>
           <Button
             variant="secondary"
             disabled={!add}

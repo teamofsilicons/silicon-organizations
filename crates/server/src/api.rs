@@ -10,13 +10,13 @@ pub fn routes() -> Router<App> {
         .route("/v1/orgs/{org}", get(show).patch(update))
         .route("/v1/orgs/{org}/actions", post(action))
         .route("/v1/orgs/{org}/logs", get(logs))
+        .route("/v1/orgs/{org}/publishing-policy", get(publishing_policy))
         .route("/v1/invites/{id}", get(invite))
         .route("/v1/invites/{id}/{answer}", post(answer_invite))
         .route("/v1/apps", get(apps))
         .route("/v1/reports", post(report))
-        .route("/v1/dev/outbox", get(dev_outbox))
 }
-async fn lock_operation(
+pub(super) async fn lock_operation(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: &str,
 ) -> ApiResult<Option<String>> {
@@ -99,7 +99,10 @@ async fn validate_token_replay(app: &App, response: &Value) -> ApiResult<()> {
     let token = response["access_token"]
         .as_str()
         .ok_or_else(|| internal("Cached authentication result has no access token."))?;
-    if !app.app().introspect(token).await?.active {
+    if let Err(e) = verified_account(app, token).await {
+        if e.0.status != 401 {
+            return Err(e);
+        }
         return Err(DomainError::new(401,"invalid_grant","The recovered sign-in is no longer active. Its original expiry and revocation still apply.","Start a fresh sign-in; the original grant cannot create another session.").into());
     }
     Ok(())
@@ -208,6 +211,15 @@ async fn show(
     let a = actor(&app, &headers).await?;
     let org = load(&app, &handle(&org)?).await?;
     Ok(Json(org.visible(&a.account.uuid)?))
+}
+async fn publishing_policy(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let a = actor(&app, &headers).await?;
+    let org = load(&app, &handle(&id)?).await?;
+    integrations::policy_view(&org, &a.account.uuid)
 }
 async fn create(
     State(app): State<App>,
@@ -472,16 +484,26 @@ pub(super) async fn action_as(
                     )
                     .into());
                 }
+                let target =
+                    if let Some(saved) = prepared_load(&app, &op.id, "link-recipient").await? {
+                        saved
+                    } else {
+                        let peer = app.app().resolve(field(&body, "target_id")?).await?;
+                        people::check_selection(&body, &peer.uuid)?;
+                        prepared(&app, &op.id, "link-recipient", &json!({"uuid":peer.uuid})).await?
+                    };
+                let peer = field(&target, "uuid")?;
                 out.response = app
                     .app()
                     .organization_account_action(
                         &org_id,
                         &member,
                         "link-request",
-                        &json!({"target_id":field(&body,"target_id")?}),
+                        &json!({"target_id":peer}),
                         &op.id,
                     )
                     .await?;
+                people::record(&mut tx, &op.id, None, &a.account.uuid, Some(peer)).await?;
                 // Target identity is never written to the org's audit log or member projection.
                 out.event(
                     "silicon.link_requested",
@@ -579,6 +601,7 @@ pub(super) async fn action_as(
                 } else {
                     app.app().lookup_by_id(&i.target).await?.uuid
                 };
+                people::check_selection(&body, &target_uuid)?;
                 input["account_uuid"] = target_uuid.into();
             } else {
                 input["email"] = i.target.clone().into();
@@ -1090,6 +1113,16 @@ async fn answer_invite(
             accepted
         }
     };
+    // Bind an email invitation only after Accounts verifies its recipient. Keep
+    // the personal account out of the organization view and audit log.
+    let proven_actor = a.as_ref().filter(|_| proof.is_none());
+    if let Some(peer) = proven_actor
+        .map(|a| a.account.uuid.as_str())
+        .or_else(|| result.pointer("/work_account/uuid").and_then(Value::as_str))
+    {
+        sqlx::query("UPDATE people_invitations SET recipient=$2 WHERE invitation_id=$1 AND recipient IS NULL")
+            .bind(&id).bind(peer).execute(&mut *tx).await?;
+    }
     org.version += 1;
     save_org(&mut tx, &org).await?;
     effects(&mut tx, &org, &out, &op.id).await?;
@@ -1319,7 +1352,7 @@ async fn report(
     tx.commit().await?;
     Ok(Json(r))
 }
-async fn dev_outbox(State(app): State<App>) -> ApiResult<Json<Value>> {
+pub(super) async fn dev_outbox(State(app): State<App>) -> ApiResult<Json<Value>> {
     if app.config.environment != "development" {
         return Err(DomainError::missing("Route not found.").into());
     }

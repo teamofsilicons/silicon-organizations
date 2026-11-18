@@ -1,4 +1,6 @@
 "use client";
+import { useSavedPeople } from "@/lib/people";
+import { MemberPicker, MemberLabel } from "./people";
 import { useState } from "react";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
 import { useAction } from "@/lib/api";
@@ -8,7 +10,6 @@ import {
   Card,
   Heading,
   Checkbox,
-  Select,
   Problem,
   Tag,
   date,
@@ -25,6 +26,7 @@ export function Governance({
   const [offering, setOffering] = useState("");
   const [offerNotice, setOfferNotice] = useState("");
   const [stepDown, setStepDown] = useState(false);
+  const saved = useSavedPeople();
   const owners = detail.members.filter(
     (member) => member.owner && !member.removed_at,
   );
@@ -33,7 +35,7 @@ export function Governance({
   const run = (body: Record<string, unknown>) =>
     act.mutateAsync(body).catch(() => null);
   const name = (uuid: string) =>
-    detail.members.find((member) => member.uuid === uuid)?.display_name ?? uuid;
+    saved.data?.[uuid]?.display_name ?? detail.members.find((member) => member.uuid === uuid)?.display_name ?? uuid;
   return (
     <>
       <Heading
@@ -67,8 +69,7 @@ export function Governance({
         {owners.map((member) => (
           <div className="org-row" key={member.uuid}>
             <div className="org-row-text">
-              <strong>{member.display_name}</strong>
-              <small>{member.id}</small>
+              <MemberLabel member={member}/>
             </div>
             {member.uuid === account.uuid ? <Tag>You</Tag> : null}
             {owner && member.uuid !== account.uuid ? (
@@ -88,20 +89,8 @@ export function Governance({
       </Card>
       {owner ? (
         <Card title="Offer ownership">
-          <Select
-            label="Member"
-            value={offering}
-            onValueChange={(value) => {
-              setOffering(value);
-              setOfferNotice("");
-            }}
-            options={detail.members
-              .filter((member) => !member.owner && !member.removed_at)
-              .map((member) => ({
-                value: member.uuid,
-                label: `${member.display_name} · ${member.id}`,
-              }))}
-          />
+          <MemberPicker label="Member" org={detail.org.org_id} members={detail.members} excludeOwners
+            value={offering} onChange={value => { setOffering(value); setOfferNotice(""); }}/>
           <Button
             variant="secondary"
             disabled={!offering || owners.length >= 10}
@@ -246,7 +235,7 @@ export function Governance({
         <DialogContent
           title={
             owners.length === 2
-              ? `Remove ${target?.display_name} as owner?`
+              ? `Remove ${(target && saved.data?.[target.uuid]?.display_name) ?? target?.display_name} as owner?`
               : "Start an owner removal vote?"
           }
           description={

@@ -4,6 +4,7 @@ Organizations, work accounts, teams, app access and governance for Carbons and S
 
 The Carbon-maintained [product contract](understanding/UNDERSTANDING.md) defines the product. The [acceptance record](docs/acceptance.md) records local browser, API, CLI, permission, and recovery evidence, and distinguishes it from production deployment and package publication.
 
+- [Standalone Interface guide](docs/interfaces.md) and [OpenAPI contract](docs/openapi.json)
 - [Command guide](docs/guide.md)
 - [Identity and permission model](docs/model.md)
 - [API and Rust client](docs/api.md)

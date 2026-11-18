@@ -131,7 +131,7 @@ fn visible_state(org: &Organization, account: &str) -> ApiResult<Value> {
 }
 
 async fn snapshot(app: &App, org_id: &str, actor: &Actor) -> ApiResult<Vec<u8>> {
-    let account = parse_account(&app.app().organization_actor(&actor.token).await?)?;
+    let account = verified_account(app, &actor.token).await?;
     if account.uuid != actor.account.uuid {
         return Err(DomainError::forbidden("The active account changed. Reopen this view.").into());
     }

@@ -1,4 +1,5 @@
 "use client";
+import { MemberPicker } from "./people";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
@@ -60,18 +61,8 @@ export function Logs({ detail }: { detail: OrgDetail }) {
       </Heading>
       <Card>
         <div className="org-filters">
-          <Select
-            label="Member"
-            value={member}
-            onValueChange={setMember}
-            options={[
-              { value: "all", label: "All visible members" },
-              ...detail.members.map((item) => ({
-                value: item.uuid,
-                label: item.id ?? item.display_name,
-              })),
-            ]}
-          />
+          <MemberPicker label="Member" org={detail.org.org_id} members={detail.members}
+            value={member === "all" ? "" : member} placeholder="All visible members" onChange={id => setMember(id || "all")}/>
           <Select
             label="Team"
             value={team}
