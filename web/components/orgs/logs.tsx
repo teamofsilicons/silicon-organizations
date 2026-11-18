@@ -61,8 +61,14 @@ export function Logs({ detail }: { detail: OrgDetail }) {
       </Heading>
       <Card>
         <div className="org-filters">
-          <MemberPicker label="Member" org={detail.org.org_id} members={detail.members}
-            value={member === "all" ? "" : member} placeholder="All visible members" onChange={id => setMember(id || "all")}/>
+          <MemberPicker
+            label="Member"
+            org={detail.org.org_id}
+            members={detail.members}
+            value={member === "all" ? "" : member}
+            placeholder="All visible members"
+            onChange={(id) => setMember(id || "all")}
+          />
           <Select
             label="Team"
             value={team}
@@ -128,9 +134,7 @@ export function Logs({ detail }: { detail: OrgDetail }) {
                         {entry.kind.replace(/[._]/g, " ")}
                         <details>
                           <summary>Details</summary>
-                          <pre>
-                            {JSON.stringify(entry.data, null, 2)}
-                          </pre>
+                          <pre>{JSON.stringify(entry.data, null, 2)}</pre>
                         </details>
                       </td>
                       <td>

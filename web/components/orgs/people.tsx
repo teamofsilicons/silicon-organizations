@@ -107,7 +107,9 @@ export function PeoplePicker({
   const exact = usePerson(value, !membersOnly && !selected);
   const preview =
     selected ??
-    (exact.person && (!personal || !exact.person.id.includes(".")) && (!kind || exact.person.kind === kind)
+    (exact.person &&
+    (!personal || !exact.person.id.includes(".")) &&
+    (!kind || exact.person.kind === kind)
       ? exact.person
       : undefined);
   const items = settled === value.trim() ? (suggestions.data?.items ?? []) : [];

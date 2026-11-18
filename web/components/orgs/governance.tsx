@@ -5,15 +5,7 @@ import { useState } from "react";
 import { Dialog, DialogContent } from "@/components/silicon-ui/dialog/dialog";
 import { useAction } from "@/lib/api";
 import type { OrgDetail, Account, Member } from "@/lib/types";
-import {
-  Button,
-  Card,
-  Heading,
-  Checkbox,
-  Problem,
-  Tag,
-  date,
-} from "./parts";
+import { Button, Card, Heading, Checkbox, Problem, Tag, date } from "./parts";
 export function Governance({
   detail,
   account,
@@ -35,7 +27,9 @@ export function Governance({
   const run = (body: Record<string, unknown>) =>
     act.mutateAsync(body).catch(() => null);
   const name = (uuid: string) =>
-    saved.data?.[uuid]?.display_name ?? detail.members.find((member) => member.uuid === uuid)?.display_name ?? uuid;
+    saved.data?.[uuid]?.display_name ??
+    detail.members.find((member) => member.uuid === uuid)?.display_name ??
+    uuid;
   return (
     <>
       <Heading
@@ -69,7 +63,7 @@ export function Governance({
         {owners.map((member) => (
           <div className="org-row" key={member.uuid}>
             <div className="org-row-text">
-              <MemberLabel member={member}/>
+              <MemberLabel member={member} />
             </div>
             {member.uuid === account.uuid ? <Tag>You</Tag> : null}
             {owner && member.uuid !== account.uuid ? (
@@ -89,8 +83,17 @@ export function Governance({
       </Card>
       {owner ? (
         <Card title="Offer ownership">
-          <MemberPicker label="Member" org={detail.org.org_id} members={detail.members} excludeOwners
-            value={offering} onChange={value => { setOffering(value); setOfferNotice(""); }}/>
+          <MemberPicker
+            label="Member"
+            org={detail.org.org_id}
+            members={detail.members}
+            excludeOwners
+            value={offering}
+            onChange={(value) => {
+              setOffering(value);
+              setOfferNotice("");
+            }}
+          />
           <Button
             variant="secondary"
             disabled={!offering || owners.length >= 10}

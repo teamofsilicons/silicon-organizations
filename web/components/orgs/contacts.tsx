@@ -63,6 +63,7 @@ export function Contacts() {
               <h2 className="org-row-text">Saved contacts</h2>
               <Button
                 size="sm"
+                disabled={editing !== null}
                 onClick={() => {
                   setEditing("new");
                   setNotice("");
@@ -117,6 +118,7 @@ export function Contacts() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={editing !== null}
                     onClick={() => {
                       setEditing(p);
                       setNotice("");
@@ -193,6 +195,7 @@ function ContactEditor({
   return (
     <form
       className="org-form"
+      aria-busy={save.isPending}
       onSubmit={(e) => {
         e.preventDefault();
         if (person)
@@ -246,7 +249,12 @@ function ContactEditor({
         <Button type="submit" disabled={!person || save.isPending}>
           Save contact
         </Button>
-        <Button type="button" variant="ghost" onClick={close}>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={close}
+          disabled={save.isPending}
+        >
           Cancel
         </Button>
       </div>

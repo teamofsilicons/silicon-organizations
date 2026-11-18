@@ -4,6 +4,8 @@ Request the app ID `silicon-organizations` in your Silicon Interface. Use its ac
 
 ## Sign in and select an account
 
+Configure the Interface with the Organizations app ID and a registered callback URL. Open `https://accounts.teamofsilicons.com/interface-authorize` with the Interface ID, registered redirect URI, random state and an S256 PKCE challenge. Verified Interfaces can also use their registered backend sign-in flow. Verify the callback state, then exchange the authorization code with its original verifier at `POST https://accounts.teamofsilicons.com/v1/interface-auth/token`. [Interface sign-in documentation](https://developers.teamofsilicons.com/docs/accounts/start/verified-interface-auth).
+
 After Accounts sign-in, read `apps["silicon-organizations"].access_token`. Send it in the `Authorization: Bearer` header. A standalone browser can call the API with CORS and omitted cookies. An Interface backend can make the same requests.
 
 ```js
@@ -102,3 +104,7 @@ Every keyed POST/PATCH takes one stable `Idempotency-Key` of 1–200 characters 
 Stream `GET /orgs/{org}/events` with the bearer and `Accept: text/event-stream`. Refetch the authorized view and logs on `ready` and `refresh`. Clear private state on `closed`. On `reconnect`, `unavailable` or network loss, reconnect with bounded backoff. Streams rotate after five minutes, recheck authority regularly and allow 128 live views per API process. The stream supplies change hints. Audit history comes from the logs endpoint. Lifecycle notifications are delivered by Silicon Ting.
 
 Direct app sessions also have `/auth/slt`, `/auth/code`, `/auth/refresh` and `/auth/logout`. Interfaces manage their own refresh and sign-out through Accounts. Other installed apps can use a smaller management surface with their own app token. [Direct authentication and live API](api.md) · [App sessions and publishing integrations](app-integrations.md).
+
+## Report an integration problem
+
+Send `POST /reports` with your Organizations bearer, an operation key, and a JSON body such as `{"message":"The contacts request returned 503 while opening the address book."}`. Include the route, UTC time and error code so the team can trace the request. Keep access tokens and private contact details out of reports. The response contains `report_id` and `queued`.

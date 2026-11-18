@@ -112,7 +112,7 @@ export function Members({
           {members.map((member) => (
             <li key={member.uuid} className="org-row">
               <div className="org-row-text">
-                <MemberLabel member={member}/>
+                <MemberLabel member={member} />
                 <div className="org-tags">
                   <Tag>{member.kind === "carbon" ? "Carbon" : "Silicon"}</Tag>
                   {member.owner ? (
@@ -144,7 +144,11 @@ export function Members({
             {detail.invites.map((invite) => (
               <div key={invite.id} className="org-row">
                 <div className="org-row-text">
-                  {invite.target_uuid && saved.data?.[invite.target_uuid] ? <PersonLabel person={saved.data[invite.target_uuid]!}/> : <strong>{invite.target}</strong>}
+                  {invite.target_uuid && saved.data?.[invite.target_uuid] ? (
+                    <PersonLabel person={saved.data[invite.target_uuid]!} />
+                  ) : (
+                    <strong>{invite.target}</strong>
+                  )}
                   <small>
                     c:{invite.handle}.{detail.org.org_id} · {invite.status}
                   </small>
@@ -316,7 +320,11 @@ function AddMember({
   const [target, setTarget] = useState("");
   const [picked, setPicked] = useState<Person | null>(null);
   const exact = usePerson(target, !picked);
-  const recipient = picked ?? (exact.person?.kind === "carbon" && !exact.person.id.includes(".") ? exact.person : undefined);
+  const recipient =
+    picked ??
+    (exact.person?.kind === "carbon" && !exact.person.id.includes(".")
+      ? exact.person
+      : undefined);
   const [handle, setHandle] = useState("");
   const [handleDirty, setHandleDirty] = useState(false);
   const [name, setName] = useState("");
@@ -399,7 +407,14 @@ function AddMember({
         void action
           .mutateAsync({
             action: kind === "carbon" ? "invite" : "silicon_create",
-            ...(kind === "carbon" ? { target, ...(recipient && !target.includes("@") ? {target_uuid:recipient.uuid} : {}) } : { display_name: name }),
+            ...(kind === "carbon"
+              ? {
+                  target,
+                  ...(recipient && !target.includes("@")
+                    ? { target_uuid: recipient.uuid }
+                    : {}),
+                }
+              : { display_name: name }),
             handle,
             teams,
             team_admins: teamAdmins,
@@ -441,7 +456,11 @@ function AddMember({
                 : "Give this Silicon a name and its own work identity."}
             </p>
             {kind === "carbon" ? (
-              <PeoplePicker kind="carbon" personal allowEmail selected={picked}
+              <PeoplePicker
+                kind="carbon"
+                personal
+                allowEmail
+                selected={picked}
                 id="add-member-identity"
                 label="Email or c:id"
                 value={target}
@@ -554,8 +573,14 @@ function AddMember({
           <div className={wizard.review}>
             <div>
               <span>{kind === "carbon" ? "Invite" : "Name"}</span>
-              {kind === "carbon" && recipient ? <PersonLabel person={recipient}/> : <strong>{kind === "carbon" ? target : name}</strong>}
-              {kind === "carbon" && recipient && target.includes("@") && <small>{target}</small>}
+              {kind === "carbon" && recipient ? (
+                <PersonLabel person={recipient} />
+              ) : (
+                <strong>{kind === "carbon" ? target : name}</strong>
+              )}
+              {kind === "carbon" && recipient && target.includes("@") && (
+                <small>{target}</small>
+              )}
             </div>
             <div>
               <span>Work account</span>
@@ -688,7 +713,7 @@ function ManageMember({
   const [timezone, setTimezone] = useState(member.timezone ?? "");
   const [picture, setPicture] = useState(member.pfp_url ?? "");
   const [personalId, setPersonalId] = useState("");
-  const [linkPerson,setLinkPerson] = useState<Person | null>(null);
+  const [linkPerson, setLinkPerson] = useState<Person | null>(null);
   const exactLink = usePerson(personalId, !linkPerson);
   const [requestedLink, setRequestedLink] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -929,10 +954,13 @@ function ManageMember({
               They must approve in Accounts before either account is linked.
               Their apps and history stay separate.
             </p>
-            <PeoplePicker kind="silicon" personal selected={linkPerson}
+            <PeoplePicker
+              kind="silicon"
+              personal
+              selected={linkPerson}
               label="Personal Silicon ID"
               value={personalId}
-              onChange={(raw,person) => {
+              onChange={(raw, person) => {
                 setLinkPerson(person ?? null);
                 setPersonalId(raw.toLowerCase());
                 setRequestedLink(null);

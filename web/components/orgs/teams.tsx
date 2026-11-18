@@ -204,7 +204,7 @@ function TeamDetail({
           .map((member) => (
             <div className="org-row" key={member.uuid}>
               <div className="org-row-text">
-                <MemberLabel member={member}/>
+                <MemberLabel member={member} />
                 {team.admins.includes(member.uuid) ? (
                   <Tag>Team admin</Tag>
                 ) : null}
@@ -249,8 +249,17 @@ function TeamDetail({
       </div>
       {canMembers ? (
         <div className="org-form">
-          <MemberPicker label="Add an org member" org={detail.org.org_id} members={detail.members}
-            value={add} excludeTeam={team.id} onChange={value => { setAdd(value); setMemberNotice(""); }}/>
+          <MemberPicker
+            label="Add an org member"
+            org={detail.org.org_id}
+            members={detail.members}
+            value={add}
+            excludeTeam={team.id}
+            onChange={(value) => {
+              setAdd(value);
+              setMemberNotice("");
+            }}
+          />
           <Button
             variant="secondary"
             disabled={!add}

@@ -453,8 +453,7 @@ export function Workspace() {
                           .map((member) => (
                             <div className="org-row" key={member.uuid}>
                               <div className="org-row-text">
-                                <MemberLabel member={member}/>
-                                <small>{member.id}</small>
+                                <MemberLabel member={member} />
                               </div>
                               <Tag>
                                 {member.owner
