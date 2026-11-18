@@ -515,6 +515,23 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     .await?;
     let http = reqwest::Client::new();
     let root = format!("{}/v1/integrations/developer", server.url);
+    let lookup_url = format!("{root}/publishers/{id}");
+    let outside = format!("developer:{}", uuid::Uuid::new_v4());
+    let lookup = http.get(&lookup_url).bearer_auth(&outside).send().await?;
+    assert_eq!(lookup.status(), 200);
+    assert_eq!(
+        lookup.json::<Value>().await?,
+        json!({"org_id":id,"name":"Publishing"})
+    );
+    assert_eq!(http.get(&lookup_url).send().await?.status(), 401);
+    assert_eq!(
+        http.get(format!("{root}/publishers/missing-{}", &id[4..]))
+            .bearer_auth(&outside)
+            .send()
+            .await?
+            .status(),
+        404
+    );
     let policy = json!({"action":"publishing_policy_update","publishing_policy":{"grants":[{"subject":{"type":"team","id":team},"resources":["apps","interfaces","cells"],"permissions":["create","edit"]}]}});
     let action_url = format!("{root}/orgs/{id}/actions");
     assert_eq!(

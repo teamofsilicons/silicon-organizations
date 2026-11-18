@@ -9,6 +9,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route(&format!("{ROOT}/me"), get(me))
         .route(&format!("{ROOT}/publishing"), get(publishing))
+        .route(&format!("{ROOT}/publishers/{{org}}"), get(publisher))
         .route(
             &format!("{ROOT}/publishing/accounts/{{uuid}}"),
             get(service_publishing),
@@ -197,6 +198,17 @@ fn allowed_action(action: &str) -> bool {
             | "member_remove"
             | "policy_update"
     )
+}
+
+/// Exact invite destination. Only the public publisher identity leaves Organizations.
+async fn publisher(
+    State(app): State<App>,
+    Path((app_id, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    actor(&app, &headers, &app_id).await?;
+    let org = load(&app, &handle(&id)?).await?;
+    Ok(Json(json!({"org_id":org.org_id,"name":org.name})))
 }
 
 async fn publishing(
