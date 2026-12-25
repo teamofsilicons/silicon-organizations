@@ -1,25 +1,63 @@
-# Silicon Organizations web
+# Organizations site
 
-Next.js App Router, React, TypeScript and [`@teamofsilicons/silicon-ui`](https://www.npmjs.com/package/@teamofsilicons/silicon-ui), the same components, tokens and Allo font as Silicon Accounts. Use the components as they come; the site's own CSS modules only lay things out, with spacing, colour and radius from the tokens. The Carbon-maintained `../understanding/UNDERSTANDING.md` is the product contract.
+Last updated: 2026-12-26
 
-Run `pnpm install`, then `pnpm dev`. Default local origin: `http://localhost:8661`. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` before release. With the local site running, `pnpm test:ux` checks guided Silicon setup; `pnpm test:recovery` checks interrupted creation; `pnpm test:handoff` checks creator key safety; and `pnpm test:creation-layout` checks compact viewports. These use intercepted fixture responses. The server draws the signed-in page, so each script writes its own fixture session: give the site and the script the same `ORGANIZATIONS_SESSION_KEY` and `ORGANIZATIONS_SESSION_DIR`, set `SCREENS_BASE` to the site, and run the site with `ORGANIZATIONS_API_URL` on a closed port. `tsx scripts/page-weight.ts` reports what each page downloads.
+## What this is
 
-## Configuration
+The site where people manage their organizations: a landing page, the signed-in workspace, invitation pages and the guides under `/docs`. It is a Next.js app that uses [`@teamofsilicons/silicon-ui`](https://www.npmjs.com/package/@teamofsilicons/silicon-ui), the same components as Silicon Accounts. The [product contract](../understanding/UNDERSTANDING.md) says what it must do.
 
-- `ORGANIZATIONS_API_URL`: private Organizations API origin, default `http://127.0.0.1:8660`.
-- `ORGANIZATIONS_PUBLIC_URL`: the exact browser origin.
-- `ACCOUNTS_PUBLIC_URL`: the public Accounts origin, default `http://localhost:8650` in development.
-- `ORGANIZATIONS_SESSION_KEY`: 32 random bytes encoded as base64url; required in production. Never commit it.
-- `ORGANIZATIONS_SESSION_DIR`: persistent private directory for encrypted browser sessions, shared across processes on a host. It must survive deployment. Default `.sessions` is development only; production must set a persistent location.
+## How it works
 
-The browser holds only an authenticated opaque HttpOnly cookie. On HTTPS origins both session and OAuth-state cookies use the `__Host-` prefix, with no Domain attribute. OAuth uses PKCE S256 and a sealed ten-minute state cookie. Tokens remain encrypted in the server session directory. Refresh operations are saved before exchange, serialized by an automatically renewed filesystem lease, and replayed with the same operation key after transient failures. Revocation keeps a tombstone, preventing older cookies from restoring a signed-out session. The original refresh expiry is never extended. Multiple hosts require a shared durable session volume with atomic filesystem locking, or a replacement transactional store.
+1. `app/page.tsx` looks for a sign-in. A visitor without one gets the landing page. For a signed-in person the server first reads their account and organization (`lib/server/preload.ts`), so the page arrives filled in.
+2. **Sign in:** `app/auth/start` sends the browser to Accounts, and `app/auth/callback` exchanges the answer for tokens through the API.
+3. `lib/server/session.ts` keeps those tokens encrypted on this server. The browser holds only a sealed cookie that finds them.
+4. The page calls `/api/orgs/...` on this site. `app/api/orgs/[...path]/route.ts` adds the token and passes the request to the API. It refuses changes that come from another site, and blocks internal paths.
+5. `lib/use-live-updates.ts` listens for "something changed" and reads the page's data again.
 
-The same-origin `/api/orgs/*` BFF blocks internal/auth/dev endpoints and applies Origin checks to mutations. Accounts access and refresh tokens stay on the server. Authentication and invitation exchange have separate server routes. New-email invitations hand their one-use Accounts proof to `/auth/work-invite` by an origin-checked POST, so the proof stays out of URLs. Creating or rotating a Silicon deliberately displays its new STK once in the custodian's dialog.
+The API decides every right. The site only shows what the API says a person may do.
 
-## Product surfaces
+| Folder | What is in it |
+| --- | --- |
+| `components/orgs` | The workspace: members, teams, contacts, settings, votes and logs |
+| `components/landing` | The landing page |
+| `lib` | Calls to the API, live updates, unfinished work |
+| `lib/server` | Code that runs only on the server |
+| `scripts` | Browser checks, screenshots, and the script that turns `../docs/*.md` into pages |
 
-The workspace reads the server's capabilities and renders members, invitations, teams, app settings, owners/votes and logs accordingly. The server remains authoritative for every role and constraint. Secret STK answers are removed from the mutation cache and shown only in the current dialog. Idempotency keys persist for retries of each logical action.
+## Run and test
 
-`/docs` renders the actual root `docs/*.md`, bundled by `scripts/build-docs.mjs` before development, typechecking and builds. Raw HTML in Markdown is not executed. The site records no telemetry.
+```sh
+pnpm install
+pnpm dev
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
+```
 
-The design follows Silicon Accounts, landing page and app alike, and like it stays in light mode. A signed-out visitor gets the landing page without the app's code (`components/orgs/app-loader.tsx` splits it). A signed-in page is sent with the account and organization already read (`lib/server/preload.ts`); after that, sections change in the browser without asking the server for a page. Sections have durable `?org=…&section=…` URLs. `pnpm screens` checks isolated fixture layouts at 1440 and 390 pixels, including guided flows and permission/profile dialogs. It performs no live mutations.
+The site opens at `http://localhost:8661` and needs the API; see [local development](../docs/development.md).
+
+With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff` and `test:creation-layout` check creating a Silicon in a real browser with prepared answers. Give the site and the script the same `ORGANIZATIONS_SESSION_KEY` and `ORGANIZATIONS_SESSION_DIR`, set `SCREENS_BASE` to the site, and point the site's `ORGANIZATIONS_API_URL` at a closed port. `pnpm screens` takes screenshots at two widths. `tsx scripts/page-weight.ts` reports what each page downloads.
+
+## Settings and addresses
+
+They are read in `lib/server/config.ts` and `lib/server/session.ts`.
+
+| Setting | What it is |
+| --- | --- |
+| `ORGANIZATIONS_API_URL` | The API, called from this server |
+| `ORGANIZATIONS_PUBLIC_URL` | This site, exactly as browsers see it |
+| `ACCOUNTS_PUBLIC_URL` | Accounts, where people sign in |
+| `ORGANIZATIONS_SESSION_KEY` | Secret. 32 random bytes as base64url; required in production |
+| `ORGANIZATIONS_SESSION_DIR` | A private folder for sign-ins that survives releases |
+
+## Where data is kept
+
+Only sign-ins are kept here, as encrypted files in `ORGANIZATIONS_SESSION_DIR`. Everything else is in the API.
+
+## Things that surprise people
+
+- A new `ORGANIZATIONS_SESSION_KEY` or an empty session folder signs everyone out.
+- Several servers need one shared session folder with file locking.
+- A renewal of the sign-in is saved before it is sent, and repeated with the same key after a failure. A signed-out session leaves a marker, so an old cookie cannot bring it back.
+- A Silicon's new key is shown once, in the dialog that made it, and is removed from memory afterwards.
+- An invitation proof arrives from Accounts in a form post to `/auth/work-invite`, so it never appears in an address.
+- The site stays in light mode and records no usage data.
+- `/docs` shows the files in the main `docs/` folder. Change them there.

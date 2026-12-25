@@ -1,5 +1,40 @@
 # Deployment and distribution
 
+Last updated: 2026-12-26
+
+## What this is
+
+Everything that puts Organizations on its production server, and the packaging of the command line. People who release Organizations use it. Nothing here runs by itself: both GitHub workflows are started by hand.
+
+## How it works
+
+1. `production-package.yml` builds the API and the site for the server from one commit. `package.py` puts them in one archive, with Node and Caddy, and writes its SHA-256.
+2. A person uploads the archive to the private bucket and runs `install.py` on the server.
+3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
+4. Caddy answers the public address. `/v1/*`, `/healthz` and `/readyz` go to the API, everything else to the site.
+
+| File | What it does |
+| --- | --- |
+| `stack.json` | The AWS server, address, bucket and access rights |
+| `package.py` | Makes the release archive |
+| `install.py` | Installs one release on the server |
+| `test_install.py` | Checks the installer without a server: `python3 -m unittest deploy/test_install.py` |
+| `verification-*.json` | What was checked after earlier releases |
+
+## Where data is kept
+
+On the server: PostgreSQL, the site's sign-ins in `/var/lib/organizations-web/sessions`, and three days of backups. The private bucket keeps hourly backups for 30 days. Secrets are in AWS Secrets Manager.
+
+## Things that surprise people
+
+- An older release is never started again automatically, because the database may already have changed.
+- The session keys and the sign-in folder must survive every release, or people are signed out.
+- `silicon-apps` updates the command line. Organizations has no updater of its own.
+
+The rest of this page has the details.
+
+## Current state
+
 Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
 Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
