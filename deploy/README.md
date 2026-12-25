@@ -2,6 +2,8 @@
 
 Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
+Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
+
 ## Service configuration
 
 Run Accounts and Organizations as separate services with separate PostgreSQL databases. Organizations' API binds to loopback behind the site/reverse proxy. Preserve the Organizations session key and browser session directory across restarts/releases; replacing them signs clients out. Secrets belong in private runtime configuration, never the repository, process arguments, frontend bundle or logs.
@@ -48,6 +50,8 @@ The installed command is `silicon-organizations`. Users install and update throu
 `stack.json` provisions an ARM64 EC2 host and elastic IP, encrypted retained root disk, SSM-only administration, HTTP/HTTPS ingress, an encrypted versioned private backup/release bucket, and a role scoped to this service's runtime secret and bucket. Backups expire after 30 days. PostgreSQL and both application processes bind to loopback. The current stack is `silicon-organizations-production` in `us-east-2`; never put secret values in command arguments, logs or source control.
 
 The `production-package.yml` workflow builds an ARM64 Linux release from a committed Organizations revision and a specified full Accounts commit. Its API targets glibc 2.34, and its Next.js standalone bundle is built on Linux. It downloads official Node and Caddy releases and checks their upstream digests. `package.py` requires a clean checkout and creates an archive and SHA-256 receipt.
+
+If Actions artifact storage refuses the upload, the workflow retains the same archive and receipt as assets of a draft release named `production-build-RUN_ID-ATTEMPT`. Download those assets with `gh release download` and perform the same revision and SHA-256 checks. Each run attempt uses a new draft; it never overwrites an earlier archive or publishes a CLI/SDK release.
 
 The root-only `install.py` verifies the archive hash and source revision, fetches the private runtime secret from Secrets Manager, backs up the database before starting the migrated API, installs restricted systemd services and Caddy, and configures hourly PostgreSQL backups. An exclusive lock prevents concurrent installs. If activation or readiness fails after the release switch, the installer stops services. An operator must assess schema and data compatibility before any manual rollback; no older code is started automatically. Local installer tests run with `python3 -m unittest deploy/test_install.py`.
 

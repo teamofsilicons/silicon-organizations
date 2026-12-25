@@ -1,175 +1,269 @@
 "use client";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
-import { api } from "@/lib/api";
-import type { OrgDetail, LogEntry } from "@/lib/types";
 import {
-  ActionLink,
+  ChevronRight,
+  Download,
+  ScrollText,
+  SlidersHorizontal,
+} from "lucide-react";
+import { EmptyState } from "@teamofsilicons/silicon-ui/empty-state";
+import { PageBar } from "@teamofsilicons/silicon-ui/page-bar";
+import { byDay, eventName } from "@/lib/activity";
+import { api } from "@/lib/api";
+import type { LogEntry, OrgDetail } from "@/lib/types";
+import {
+  AccountAvatar,
   Button,
-  Card,
-  Heading,
+  ButtonLink,
   Input,
-  Select,
+  Lead,
+  Loading,
+  Page,
   Problem,
-  date,
+  Section,
+  Select,
+  styles,
+  Tile,
 } from "./parts";
+import { MemberPicker, useKnown } from "./people";
+
+const none = { member: "", team: "all", app: "", kind: "", from: "", to: "" };
+const seconds = (value: string) =>
+  String(Math.floor(new Date(value).getTime() / 1000));
+
 export function Logs({ detail }: { detail: OrgDetail }) {
-  const [member, setMember] = useState("all"),
-    [team, setTeam] = useState("all"),
-    [app, setApp] = useState(""),
-    [kind, setKind] = useState(""),
-    [from, setFrom] = useState(""),
-    [to, setTo] = useState("");
+  const org = detail.org.org_id;
+  const [filters, setFilters] = useState(none);
+  const [filtering, setFiltering] = useState(false);
+  const set = (change: Partial<typeof none>) =>
+    setFilters({ ...filters, ...change });
   const params = new URLSearchParams();
-  if (member !== "all") params.set("member", member);
-  if (team !== "all") params.set("team", team);
-  if (app) params.set("app", app);
-  if (kind) params.set("kind", kind);
-  if (from)
-    params.set("from", String(Math.floor(new Date(from).getTime() / 1000)));
-  if (to) params.set("to", String(Math.floor(new Date(to).getTime() / 1000)));
-  const path = `/orgs/${detail.org.org_id}/logs?${params}`;
+  if (filters.member) params.set("member", filters.member);
+  if (filters.team !== "all") params.set("team", filters.team);
+  if (filters.app) params.set("app", filters.app.trim());
+  if (filters.kind)
+    params.set("kind", filters.kind.trim().toLowerCase().replaceAll(" ", "."));
+  if (filters.from) params.set("from", seconds(filters.from));
+  if (filters.to) params.set("to", seconds(filters.to));
+  const active = params.size;
+  const path = `/orgs/${org}/logs?${params}`;
   const logs = useInfiniteQuery({
-    queryKey: ["logs", detail.org.org_id, params.toString()],
+    queryKey: ["logs", org, params.toString()],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       api<{ events: LogEntry[]; next_cursor: number; has_more: boolean }>(
-        `${path}&after=${pageParam}&limit=200`,
+        `${path}&order=desc&limit=50${pageParam ? `&before=${pageParam}` : ""}`,
+        { signal },
       ),
     getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
+    placeholderData: (previous) => previous,
     retry: false,
   });
-  const rows = logs.data?.pages.flatMap((page) => page.events) ?? [];
-  const display = (id: string | undefined | null) =>
-    detail.members.find((item) => item.uuid === id)?.id ?? id ?? "System";
+  const events = logs.data?.pages.flatMap((page) => page.events) ?? [];
   return (
     <>
-      <Heading
+      <PageBar
         title="Activity log"
-        description="The organization’s record of its work accounts. Personal activity and other organizations never appear here."
-      >
-        <ActionLink
-          href={`/api/orgs${path}&format=csv`}
-          download
-          variant="secondary"
-        >
-          <Download size={16} />
-          Export CSV
-        </ActionLink>
-      </Heading>
-      <Card>
-        <div className="org-filters">
-          <Select
-            label="Member"
-            value={member}
-            onValueChange={setMember}
-            options={[
-              { value: "all", label: "All visible members" },
-              ...detail.members.map((item) => ({
-                value: item.uuid,
-                label: item.id ?? item.display_name,
-              })),
-            ]}
-          />
-          <Select
-            label="Team"
-            value={team}
-            onValueChange={setTeam}
-            options={[
-              { value: "all", label: "All visible teams" },
-              ...detail.teams.map((item) => ({
-                value: item.id,
-                label: item.name,
-              })),
-            ]}
-          />
-          <Input
-            label="App ID"
-            value={app}
-            onChange={(event) => setApp(event.target.value)}
-            placeholder="Any app"
-          />
-          <Input
-            label="Event kind"
-            value={kind}
-            onChange={(event) => setKind(event.target.value)}
-            placeholder="Any event"
-          />
-          <Input
-            label="From"
-            type="datetime-local"
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-          <Input
-            label="To"
-            type="datetime-local"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-          />
-        </div>
-      </Card>
-      <Problem error={logs.error} />
-      {logs.isLoading ? (
-        <p role="status">Loading activity…</p>
-      ) : (
-        <Card>
-          {rows.length ? (
-            <div className="org-table-wrap">
-              <table className="org-table">
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>Who</th>
-                    <th>What happened</th>
-                    <th>Member / app</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((entry) => (
-                    <tr key={entry.id}>
-                      <td>
-                        <time>{date(entry.occurred_at)}</time>
-                      </td>
-                      <td>{display(entry.actor)}</td>
-                      <td>
-                        {entry.kind.replace(/[._]/g, " ")}
-                        <details>
-                          <summary>Details</summary>
-                          <pre>
-                            {JSON.stringify(entry.data, null, 2)}
-                          </pre>
-                        </details>
-                      </td>
-                      <td>
-                        {entry.member ? display(entry.member) : "—"}
-                        {entry.app ? (
-                          <>
-                            <br />
-                            {entry.app}
-                          </>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-expanded={filtering}
+              onClick={() => setFiltering(!filtering)}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              {active ? `Filters (${active})` : "Filters"}
+            </Button>
+            <ButtonLink
+              size="sm"
+              variant="secondary"
+              href={`/api/orgs${path}&format=csv`}
+              download
+              aria-label="Export CSV"
+            >
+              <Download size={16} aria-hidden="true" />
+              <span className={styles.wideOnly}>Export CSV</span>
+            </ButtonLink>
+          </>
+        }
+      />
+      <Page>
+        <Lead>
+          What happened with this organization’s work accounts, newest first.
+          Personal activity and other organizations never appear here.
+        </Lead>
+        {filtering ? (
+          <Section
+            title="Filters"
+            action={
+              active ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setFilters(none)}
+                >
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+            box
+          >
+            <div className={styles.filters}>
+              <MemberPicker
+                label="Member"
+                org={org}
+                members={detail.members}
+                value={filters.member}
+                placeholder="All visible members"
+                onChange={(member) => set({ member })}
+              />
+              <Select
+                label="Team"
+                value={filters.team}
+                onValueChange={(team) => set({ team })}
+                options={[
+                  { value: "all", label: "All visible teams" },
+                  ...detail.teams.map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  })),
+                ]}
+              />
+              <Input
+                label="App ID"
+                value={filters.app}
+                onChange={(event) => set({ app: event.target.value })}
+                placeholder="Any app"
+              />
+              <Input
+                label="Event"
+                value={filters.kind}
+                onChange={(event) => set({ kind: event.target.value })}
+                placeholder="Any event, such as member.joined"
+              />
+              <Input
+                label="From"
+                type="datetime-local"
+                value={filters.from}
+                onChange={(event) => set({ from: event.target.value })}
+              />
+              <Input
+                label="To"
+                type="datetime-local"
+                value={filters.to}
+                onChange={(event) => set({ to: event.target.value })}
+              />
             </div>
-          ) : (
-            <p>No activity matches these filters.</p>
-          )}
-        </Card>
-      )}
-      {logs.hasNextPage ? (
-        <Button
-          variant="secondary"
-          loading={logs.isFetchingNextPage}
-          onClick={() => void logs.fetchNextPage()}
-        >
-          Load more activity
-        </Button>
-      ) : null}
+          </Section>
+        ) : null}
+        <Problem error={logs.error} />
+        {logs.isLoading ? (
+          <Loading label="Loading activity" />
+        ) : events.length ? (
+          <div className={styles.feed} aria-busy={logs.isPlaceholderData}>
+            {byDay(events).map((day) => (
+              <Section key={day.key} title={day.label}>
+                {day.events.map((entry) => (
+                  <Event key={entry.id} entry={entry} detail={detail} />
+                ))}
+              </Section>
+            ))}
+          </div>
+        ) : logs.isSuccess ? (
+          <EmptyState
+            className={styles.empty}
+            icon={<ScrollText size={22} aria-hidden="true" />}
+            title={active ? "Nothing matches these filters" : "No activity yet"}
+            description={
+              active
+                ? "Change or clear the filters to see more."
+                : "Invitations, role changes and app access changes will show here."
+            }
+          />
+        ) : null}
+        {logs.hasNextPage ? (
+          <div className={styles.more}>
+            <Button
+              variant="secondary"
+              loading={logs.isFetchingNextPage}
+              onClick={() => void logs.fetchNextPage()}
+            >
+              Load more activity
+            </Button>
+          </div>
+        ) : null}
+      </Page>
     </>
+  );
+}
+function Event({ entry, detail }: { entry: LogEntry; detail: OrgDetail }) {
+  const known = useKnown();
+  const find = (id: unknown) =>
+    detail.members.find((member) => member.uuid === id);
+  const name = (id: string) => {
+    const member = find(id);
+    return member ? known(member).display_name : id;
+  };
+  const actor = find(entry.actor);
+  const at = new Date(entry.occurred_at * 1000);
+  const about = [
+    entry.member && entry.member !== entry.actor ? name(entry.member) : null,
+    detail.teams.find((team) => team.id === entry.team)?.name,
+    entry.app,
+  ].filter(Boolean);
+  const facts: [string, string][] = [
+    ["When", at.toLocaleString()],
+    ["Event", entry.kind],
+    ["By", actor?.id ?? entry.actor ?? "System"],
+    ...(entry.member
+      ? [["Member", find(entry.member)?.id ?? entry.member] as [string, string]]
+      : []),
+    ...Object.entries(entry.data ?? {}).map(
+      ([key, value]): [string, string] => [
+        key.replaceAll("_", " "),
+        typeof value === "string"
+          ? (find(value)?.id ?? value)
+          : JSON.stringify(value, null, 2),
+      ],
+    ),
+  ];
+  return (
+    <li>
+      <details className={styles.event}>
+        <summary className={styles.link}>
+          {actor ? (
+            <AccountAvatar person={known(actor)} />
+          ) : (
+            <Tile>
+              <ScrollText size={16} />
+            </Tile>
+          )}
+          <span className={styles.text}>
+            <span className={styles.rowTitle}>{eventName(entry.kind)}</span>
+            <span className={styles.rowDetail}>
+              {[actor ? name(entry.actor) : "System", ...about].join(" · ")}
+            </span>
+          </span>
+          <time className={styles.time} dateTime={at.toISOString()}>
+            {at.toLocaleTimeString(undefined, { timeStyle: "short" })}
+          </time>
+          <ChevronRight
+            className={styles.chevron}
+            size={16}
+            aria-hidden="true"
+          />
+        </summary>
+        <dl className={styles.facts}>
+          {facts.map(([label, value]) => (
+            <div key={label} style={{ display: "contents" }}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </li>
   );
 }

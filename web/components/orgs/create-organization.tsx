@@ -1,18 +1,24 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Building2, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
 import {
   usePendingCreation,
   type PendingCreation,
 } from "@/lib/pending-creation";
 import type { Account, Organization } from "@/lib/types";
-import { Alert, Button, Checkbox, Input, Problem } from "./parts";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Input,
+  OrgMark,
+  Problem,
+  styles,
+} from "./parts";
+import { flow, Steps, useStayOnPage } from "./flow";
 import { LogoUpload, type LogoValue } from "./logo-upload";
-import { WizardSteps } from "./wizard-steps";
-import styles from "./organization-form.module.css";
 const identifier = /^[a-z0-9_-]{3,30}$/;
 function suggest(value: string) {
   return value
@@ -147,15 +153,7 @@ export function CreateOrganization({
   useEffect(() => {
     onBusyChange?.(create.isPending || uploading || hasSecret);
   }, [create.isPending, uploading, hasSecret, onBusyChange]);
-  useEffect(() => {
-    if (!hasSecret) return;
-    const keepKeyVisible = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", keepKeyVisible);
-    return () => window.removeEventListener("beforeunload", keepKeyVisible);
-  }, [hasSecret]);
+  useStayOnPage(hasSecret);
   const checking = id !== lookup || available.isFetching;
   const idReady =
     identifier.test(id) &&
@@ -169,13 +167,10 @@ export function CreateOrganization({
     step === 0 ? basicReady : idReady && identifier.test(handle);
   if (handoff) {
     return (
-      <div className={styles.form}>
-        <div ref={content} className={styles.scrollContent}>
-          <WizardSteps
-            steps={["Organization created", "Save key"]}
-            current={1}
-          />
-          <div className={styles.intro}>
+      <div className={flow.flow}>
+        <div ref={content} className={flow.content}>
+          <Steps steps={["Organization created", "Save key"]} current={1} />
+          <div className={flow.intro}>
             <h2 ref={title} tabIndex={-1}>
               Save your work Silicon key
             </h2>
@@ -184,7 +179,7 @@ export function CreateOrganization({
               signs into your new work Silicon.
             </p>
           </div>
-          <div className={styles.identityPreview}>
+          <div className={flow.identity}>
             <span>Your work Silicon</span>
             <strong>{handoff.workId}</strong>
           </div>
@@ -198,7 +193,7 @@ export function CreateOrganization({
             spellCheck={false}
             onFocus={(event) => event.target.select()}
           />
-          <div className={styles.secretActions}>
+          <div className={flow.buttons}>
             <Button
               type="button"
               variant="secondary"
@@ -237,7 +232,7 @@ export function CreateOrganization({
           {copyError ? (
             <Alert title="Copy the key manually">{copyError}</Alert>
           ) : null}
-          <p className={styles.hint}>
+          <p className={flow.hint}>
             Store it in your password manager or another secure place.
             Organization admins can rotate it later.
           </p>
@@ -247,8 +242,8 @@ export function CreateOrganization({
             onCheckedChange={(value) => setKeySaved(value === true)}
           />
         </div>
-        <div className={styles.footer}>
-          <span className={styles.hint}>
+        <div className={flow.footer}>
+          <span className={flow.hint}>
             Keep this page open until the key is saved.
           </span>
           <Button
@@ -273,13 +268,13 @@ export function CreateOrganization({
   if (recovery.pending) {
     const attempt = recovery.pending;
     return (
-      <div className={styles.form}>
-        <div ref={content} className={styles.scrollContent}>
-          <WizardSteps
+      <div className={flow.flow}>
+        <div ref={content} className={flow.content}>
+          <Steps
             steps={["Organization", "Work account", "Review"]}
             current={2}
           />
-          <div className={styles.intro}>
+          <div className={flow.intro}>
             <h2 ref={title} tabIndex={-1}>
               {create.isPending
                 ? "Creating your organization…"
@@ -291,7 +286,7 @@ export function CreateOrganization({
                 : "An earlier creation request is saved. Resume it with the same details to finish safely."}
             </p>
           </div>
-          <dl className={styles.review}>
+          <dl className={flow.review}>
             <div>
               <dt>Organization</dt>
               <dd>{attempt.body.name}</dd>
@@ -309,12 +304,12 @@ export function CreateOrganization({
             </div>
           </dl>
           <Problem error={create.error} />
-          <p className={styles.hint}>
+          <p className={flow.hint}>
             These details are saved for {account.id} in this browser tab. You
             can return here after a connection interruption or reload.
           </p>
         </div>
-        <div className={styles.footer}>
+        <div className={flow.footer}>
           <Button
             type="button"
             variant="ghost"
@@ -336,7 +331,7 @@ export function CreateOrganization({
   }
   return (
     <form
-      className={styles.form}
+      className={flow.flow}
       onSubmit={(event) => {
         event.preventDefault();
         if (step < 2) {
@@ -358,12 +353,12 @@ export function CreateOrganization({
         submit(attempt);
       }}
     >
-      <div ref={content} className={styles.scrollContent}>
-        <WizardSteps
+      <div ref={content} className={flow.content}>
+        <Steps
           steps={["Organization", "Work account", "Review"]}
           current={step}
         />
-        <div className={styles.intro}>
+        <div className={flow.intro}>
           <h2 ref={title} tabIndex={-1}>
             {
               [
@@ -384,7 +379,7 @@ export function CreateOrganization({
           </p>
         </div>
         {step === 0 ? (
-          <div className={styles.fields}>
+          <>
             <Input
               label="Organization name"
               placeholder="Acme Studio"
@@ -402,10 +397,10 @@ export function CreateOrganization({
               onChange={setLogo}
               onBusyChange={setUploading}
             />
-          </div>
+          </>
         ) : null}
         {step === 1 ? (
-          <div className={styles.fields}>
+          <>
             <Input
               label="Organization ID"
               value={id}
@@ -428,7 +423,11 @@ export function CreateOrganization({
               }
               description="3–30 letters, numbers, hyphens or underscores. This cannot be changed later."
             />
-            <div className={styles.available} role="status">
+            <div
+              className={flow.available}
+              role="status"
+              data-ok={idReady || undefined}
+            >
               {identifier.test(id) ? (
                 checking ? (
                   "Checking availability…"
@@ -466,7 +465,7 @@ export function CreateOrganization({
               spellCheck={false}
               description="Your name inside this organization. You can change this handle later."
             />
-            <div className={styles.identityPreview}>
+            <div className={flow.identity}>
               <span>Your new work account</span>
               <strong>{accountId}</strong>
               <span>
@@ -474,30 +473,21 @@ export function CreateOrganization({
                 separate app data.
               </span>
             </div>
-          </div>
+          </>
         ) : null}
         {step === 2 ? (
-          <div className={styles.fields}>
-            <div className={styles.reviewIdentity}>
-              <div className={styles.logoPreview}>
-                {logo.url ? (
-                  <Image
-                    src={logo.url}
-                    alt="Organization logo"
-                    width={78}
-                    height={78}
-                    unoptimized
-                  />
-                ) : (
-                  <Building2 size={28} />
-                )}
-              </div>
-              <div>
-                <h3>{name.trim()}</h3>
-                <p>{id}</p>
-              </div>
+          <>
+            <div className={styles.person}>
+              <OrgMark
+                org={{ org_id: id, name, logo_url: logo.url || null }}
+                size={48}
+              />
+              <span>
+                <strong>{name.trim()}</strong>
+                <span className={styles.rowDetail}>{id}</span>
+              </span>
             </div>
-            <dl className={styles.review}>
+            <dl className={flow.review}>
               <div>
                 <dt>Organization ID</dt>
                 <dd>{id} · permanent</dd>
@@ -519,11 +509,11 @@ export function CreateOrganization({
               After creation, switch to your work account to invite people,
               create teams and choose app access.
             </Alert>
-          </div>
+          </>
         ) : null}
         <Problem error={create.error} />
       </div>
-      <div className={styles.footer}>
+      <div className={flow.footer}>
         <Button
           type="button"
           variant="ghost"
@@ -539,27 +529,24 @@ export function CreateOrganization({
             "Cancel"
           )}
         </Button>
-        <div className={styles.footerRight}>
-          <span className={styles.hint}>{step + 1} of 3</span>
-          <Button
-            type="submit"
-            loading={create.isPending}
-            disabled={step < 2 ? !nextReady : uploading}
-          >
-            {step === 2 ? (
-              create.isError ? (
-                "Retry creation"
-              ) : (
-                "Create organization"
-              )
+        <Button
+          type="submit"
+          loading={create.isPending}
+          disabled={step < 2 ? !nextReady : uploading}
+        >
+          {step === 2 ? (
+            create.isError ? (
+              "Retry creation"
             ) : (
-              <>
-                Continue
-                <ArrowRight size={15} />
-              </>
-            )}
-          </Button>
-        </div>
+              "Create organization"
+            )
+          ) : (
+            <>
+              Continue
+              <ArrowRight size={15} />
+            </>
+          )}
+        </Button>
       </div>
     </form>
   );

@@ -1,15 +1,21 @@
 "use client";
 import { useState } from "react";
-import { Textarea } from "@/components/silicon-ui/textarea/textarea";
+import { Textarea } from "@teamofsilicons/silicon-ui/textarea";
 import { useAction } from "@/lib/api";
-import { Input, Button, Problem, Alert } from "./parts";
+import { Alert, Button, Input, Problem, styles } from "./parts";
 export function Report() {
   const [message, setMessage] = useState("");
   const [pr, setPr] = useState("");
   const action = useAction("/reports");
+  if (action.isSuccess)
+    return (
+      <Alert tone="success" title="Report sent">
+        Your report has been queued for the Silicon team.
+      </Alert>
+    );
   return (
     <form
-      className="org-form"
+      className={styles.form}
       onSubmit={(event) => {
         event.preventDefault();
         void action.mutateAsync({ message, pr: pr || null }).catch(() => {});
@@ -30,14 +36,11 @@ export function Report() {
         onChange={(event) => setPr(event.target.value)}
       />
       <Problem error={action.error} />
-      {action.isSuccess ? (
-        <Alert tone="success" title="Report sent">
-          Your report has been queued for the Silicon team.
-        </Alert>
-      ) : null}
-      <Button type="submit" loading={action.isPending}>
-        Send report
-      </Button>
+      <div className={styles.formActions}>
+        <Button type="submit" loading={action.isPending}>
+          Send report
+        </Button>
+      </div>
     </form>
   );
 }

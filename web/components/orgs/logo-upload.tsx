@@ -4,7 +4,7 @@ import Image from "next/image";
 import { Building2, Check, ImagePlus, Upload, X } from "lucide-react";
 import { ApiError, message } from "@/lib/api";
 import { Alert, Button, Input } from "./parts";
-import styles from "./organization-form.module.css";
+import flow from "./flow.module.css";
 
 export interface LogoValue {
   id?: string;
@@ -103,12 +103,12 @@ export function LogoUpload({
     pending.current = null;
   }
   return (
-    <div className={styles.logoControl}>
-      <span className={styles.logoLabel}>
-        Organization logo <span className={styles.hint}>· optional</span>
+    <div className={flow.logo}>
+      <span className={flow.logoLabel}>
+        Organization logo <span className={flow.hint}>· optional</span>
       </span>
       <div
-        className={styles.logoArea}
+        className={flow.logoArea}
         data-dragging={dragging || undefined}
         onDragOver={(event) => {
           event.preventDefault();
@@ -122,21 +122,21 @@ export function LogoUpload({
           if (file) void upload(file);
         }}
       >
-        <div className={styles.logoPreview}>
+        <div className={flow.logoPreview}>
           {preview || value.url ? (
             <Image
               src={preview || value.url}
               alt="Organization logo preview"
-              width={78}
-              height={78}
+              width={64}
+              height={64}
               unoptimized
             />
           ) : (
-            <Building2 size={29} strokeWidth={1.4} />
+            <Building2 size={24} aria-hidden="true" />
           )}
         </div>
-        <div className={styles.logoActions}>
-          <div className={styles.logoButtons}>
+        <div className={flow.logoActions}>
+          <div className={flow.buttons}>
             <Button
               type="button"
               variant="secondary"
@@ -161,26 +161,26 @@ export function LogoUpload({
               </Button>
             ) : null}
           </div>
-          <span className={styles.logoStatus} role="status">
+          <span className={flow.hint} role="status">
             {busy ? (
               "Preparing your image…"
             ) : value.id ? (
               <>
-                <Check size={12} style={{ display: "inline" }} /> Ready to save
-                with your organization
+                <Check size={12} aria-hidden="true" /> Ready to save with your
+                organization
               </>
             ) : (
               "Drop an image here, or choose a file."
             )}
           </span>
-          <span className={styles.logoStatus}>
+          <span className={flow.hint}>
             PNG, JPEG or WebP · up to 2 MB · still images only
           </span>
         </div>
         <input
           ref={input}
           type="file"
-          className={styles.fileInput}
+          hidden
           accept="image/png,image/jpeg,image/webp"
           aria-label="Choose an organization logo"
           disabled={disabled || busy}
@@ -221,7 +221,7 @@ export function LogoUpload({
           Undo logo removal
         </Button>
       ) : null}
-      <details className={styles.urlDisclosure}>
+      <details className={flow.url}>
         <summary>Use an image URL instead</summary>
         <div>
           <Input

@@ -2,6 +2,11 @@
 
 The public API lives under `/v1` at the configured Organizations origin. Authenticate private reads and actions with the selected account's Organizations app token. Use a stable `Idempotency-Key` on mutations. Errors are JSON with `error.code`, `error.message`, and `error.hint`.
 
+Apps can reuse their own Accounts session through the shared
+[app integration API](app-integrations.md) at `/v1/integrations/{app}` to read
+membership, teams and roles and perform authorized management actions. The
+ordinary routes below require an Organizations token.
+
 | Method and path | Purpose |
 | --- | --- |
 | `GET /v1/meta` | Connection metadata, including `app_id`. |
@@ -22,7 +27,7 @@ The public API lives under `/v1` at the configured Organizations origin. Authent
 | `GET /v1/invites/{invite}` | Invitation acceptance context. |
 | `POST /v1/invites/{invite}/accept` | Accept with signed-in identity or Accounts invitation proof. |
 | `POST /v1/invites/{invite}/decline` | Decline an invitation addressed to the proven recipient. |
-| `GET /v1/orgs/{org_id}/logs` | Authorized events filtered by member, team, app, kind, from/to. |
+| `GET /v1/orgs/{org_id}/logs` | Authorized events filtered by member, team, app, kind, from/to. Oldest first from `after`; with `order=desc`, newest first from `before`. Pass `next_cursor` back while `has_more` is true. |
 | `GET /v1/apps?q=…` | App catalog suggestions. |
 | `POST /v1/reports` | Queue `{message, pr?}` to the three report recipients. |
 

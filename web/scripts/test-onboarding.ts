@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import { emptySettings } from "../lib/types";
+import { signIn } from "./fixture-session";
 
 const base = process.env.SCREENS_BASE || "http://localhost:8661";
 const owner = {
@@ -28,6 +29,19 @@ const silicon = {
   manage_admins: false,
   settings: emptySettings,
   joined_at: 1793720000,
+};
+const recipient = {
+  uuid: "00000000-0000-4000-8000-000000000002",
+  id: "c:robin",
+  kind: "carbon",
+  account_name: "Robin",
+  display_name: "Robin from Design",
+  pfp_url: "/v1/contacts/photos/00000000-0000-4000-8000-000000000003",
+  account_pfp_url: null,
+  trust: 3,
+  sent: 2,
+  received: 1,
+  last_invited_at: 1793720000,
 };
 const detail = {
   org: {
@@ -77,6 +91,7 @@ async function main() {
     viewport: { width: 390, height: 844 },
     reducedMotion: "reduce",
   });
+  await signIn(context, base);
   const page = await context.newPage();
   const actions: Record<string, unknown>[] = [];
   try {
@@ -89,6 +104,39 @@ async function main() {
         const body = route.request().postDataJSON() as Record<string, unknown>;
         actions.push(body);
         await route.fulfill({ json: { stk: "synthetic-local-test-stk" } });
+      } else if (path === "/people" || path === "/contacts") {
+        await route.fulfill({
+          json: {
+            items: [recipient],
+            total: 1,
+            next_offset: null,
+            contacts_status: "connected",
+            connected: true,
+          },
+        });
+      } else if (path === "/people/resolve") {
+        const id = new URL(route.request().url()).searchParams.get("id");
+        await route.fulfill(
+          id === recipient.id
+            ? { json: recipient }
+            : {
+                status: 404,
+                json: {
+                  error: {
+                    code: "not_found",
+                    message: "No saved contact matches.",
+                  },
+                },
+              },
+        );
+      } else if (path === recipient.pfp_url.slice("/v1".length)) {
+        await route.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        });
       } else if (path === "/me") {
         await route.fulfill({
           json: { account: owner, organizations: [detail.org], invites: [] },
@@ -152,13 +200,10 @@ async function main() {
     await dialog.getByRole("button", { name: "I saved the STK" }).click();
     await dialog.waitFor({ state: "hidden" });
 
-    await page
-      .getByRole("listitem")
-      .filter({ hasText: "Existing Silicon" })
-      .getByRole("button", { name: "Manage" })
-      .click();
+    await page.getByRole("link", { name: /Existing Silicon/ }).click();
+    const rotate = page.getByRole("button", { name: "Rotate Silicon STK" });
+    await rotate.click();
     dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
     await dialog
       .getByText(/current STK will stop working immediately/)
       .waitFor();
@@ -169,7 +214,7 @@ async function main() {
     );
     await dialog.getByRole("button", { name: "Keep current STK" }).click();
     assert.equal(actions.length, 1);
-    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
+    await rotate.click();
     await dialog
       .getByRole("button", { name: "Rotate and show new STK" })
       .click();
@@ -188,14 +233,36 @@ async function main() {
       ),
       false,
     );
-    await dialog.getByRole("button", { name: "Close dialog" }).click();
     await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("link", { name: "Members", exact: true }).click();
     await page.setViewportSize({ width: 320, height: 480 });
     await page
       .getByRole("button", { name: "Invite Carbon", exact: true })
       .click();
     dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Email or c:id").fill("small-screen@example.test");
+    const invitee = dialog.getByRole("combobox", { name: "Email or c:id" });
+    await invitee.fill("rboin");
+    await dialog.getByRole("option", { name: /Robin from Design/ }).waitFor();
+    await invitee.press("ArrowDown");
+    await invitee.press("Enter");
+    assert.equal(await invitee.inputValue(), recipient.id);
+    const privatePhoto = dialog.locator(
+      'img[src*="/api/orgs/contacts/photos/"]',
+    );
+    await privatePhoto.waitFor();
+    await page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>(
+        '[role="dialog"] img[src*="/api/orgs/contacts/photos/"]',
+      );
+      return Boolean(img?.naturalWidth);
+    });
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByText(recipient.display_name, { exact: true }).waitFor();
+    await privatePhoto.waitFor();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await invitee.fill("small-screen@example.test");
     await dialog.getByRole("button", { name: "Continue" }).click();
     await dialog.getByRole("button", { name: "Continue" }).click();
     const primary = dialog.getByRole("button", { name: "Send invitation" });
@@ -225,7 +292,7 @@ async function main() {
       "the review text must scroll fully above the action row",
     );
     console.log(
-      "PASS guided setup, editable suggestions, review/back, explicit STK rotation, secret-loss guards and compact-screen action visibility",
+      "PASS guided setup, keyboard recipient selection and profile photos, email fallback, review/back, explicit STK rotation, secret-loss guards and compact-screen action visibility",
     );
   } finally {
     await context.close();

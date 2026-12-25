@@ -2,7 +2,9 @@
 //! All public organization actions are available here; internal service bridges are deliberately absent.
 use reqwest::{Client as Http, Method};
 use serde_json::{Value, json};
+mod integrations;
 mod live;
+pub use integrations::AppIntegration;
 pub use live::{LiveEvent, LiveSession};
 pub use silicon_organizations_core::{
     APP_ID, Access, Account, Capabilities, DomainError, Invite, Member, Mode, Organization,
@@ -17,13 +19,15 @@ pub mod docs {
     pub const GUIDE: &str = include_str!("../docs/guide.md");
     pub const MODEL: &str = include_str!("../docs/model.md");
     pub const API: &str = include_str!("../docs/api.md");
-    pub const TOPICS: &[&str] = &["index", "guide", "model", "api"];
+    pub const INTEGRATIONS: &str = include_str!("../docs/app-integrations.md");
+    pub const TOPICS: &[&str] = &["index", "guide", "model", "api", "integrations"];
     pub fn get(topic: &str) -> Option<&'static str> {
         match topic {
             "index" => Some(INDEX),
             "guide" => Some(GUIDE),
             "model" => Some(MODEL),
             "api" => Some(API),
+            "integrations" => Some(INTEGRATIONS),
             _ => None,
         }
     }

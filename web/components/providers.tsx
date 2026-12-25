@@ -1,9 +1,34 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
-import { startSquircleRuntime } from "@/lib/squircle/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-export function Providers({ children }: { children: ReactNode }) {
-  useEffect(() => startSquircleRuntime(), []);
+import { useState, type ReactNode } from "react";
+import {
+  HydrationBoundary,
+  QueryClient,
+  QueryClientProvider,
+  type DehydratedState,
+} from "@tanstack/react-query";
+import {
+  SiliconImg,
+  SiliconProvider,
+  type SiliconImageProps,
+} from "@teamofsilicons/silicon-ui/provider";
+import {
+  ToastStack,
+  ToastStackProvider,
+} from "@teamofsilicons/silicon-ui/toast-stack";
+
+/** Photos and logos come from other sites, which need not learn where they are shown. */
+const Picture = (props: SiliconImageProps) => (
+  <SiliconImg {...props} referrerPolicy="no-referrer" />
+);
+
+/** `state` is what the server already read, so the first page draws without asking again. */
+export function Providers({
+  children,
+  state,
+}: {
+  children: ReactNode;
+  state?: DehydratedState;
+}) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -13,5 +38,16 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       }),
   );
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <HydrationBoundary state={state}>
+        <SiliconProvider image={Picture}>
+          <ToastStackProvider>
+            {children}
+            <ToastStack />
+          </ToastStackProvider>
+        </SiliconProvider>
+      </HydrationBoundary>
+    </QueryClientProvider>
+  );
 }

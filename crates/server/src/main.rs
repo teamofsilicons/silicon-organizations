@@ -17,9 +17,12 @@ use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
 use std::{collections::BTreeMap, sync::Arc};
 mod api;
+mod contacts;
+mod integrations;
 mod live;
 mod logos;
 mod notifications;
+mod people;
 mod worker;
 #[derive(Clone)]
 pub struct App {
@@ -37,6 +40,7 @@ pub struct Config {
     pub app_secret: String,
     pub public_url: String,
     pub apps_url: String,
+    pub contacts_url: reqwest::Url,
     pub ting_url: String,
     pub ting_app_id: String,
     pub delivery: String,
@@ -180,10 +184,54 @@ pub struct Actor {
     pub account: Account,
     pub token: String,
 }
+async fn verified_account(app: &App, token: &str) -> ApiResult<Account> {
+    let invalid = || {
+        DomainError::new(
+            401,
+            "invalid_access_token",
+            "Use an active access token issued for silicon-organizations.",
+            "Refresh the app token through your original sign-in.",
+        )
+    };
+    // Asked together, judged in order: the profile counts only once the token is known to be live.
+    let accounts = app.app();
+    let (live, profile) = tokio::join!(
+        accounts.introspect(token),
+        accounts.organization_actor(token)
+    );
+    let live = live.map_err(|_| {
+        DomainError::new(
+            503,
+            "accounts_unavailable",
+            "Accounts could not verify this token.",
+            "Retry shortly.",
+        )
+    })?;
+    if !live.active
+        || live.token_type.as_deref() != Some("access_token")
+        || live.client_id.as_deref() != Some(APP_ID)
+        || live.sub.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(invalid().into());
+    }
+    let account = parse_account(&profile?)?;
+    if live.sub.as_deref() != Some(&account.uuid) {
+        return Err(invalid().into());
+    }
+    Ok(account)
+}
 pub async fn actor(app: &App, headers: &HeaderMap) -> ApiResult<Actor> {
-    let token=bearer(headers).ok_or_else(||DomainError::new(401,"authentication_required","Sign in to Silicon Organizations first.","Obtain a single-use token for silicon-organizations and exchange it using login --slt."))?;
-    let v = app.app().organization_actor(&token).await?;
-    let account = parse_account(&v)?;
+    let token = bearer(headers)
+        .filter(|t| !t.is_empty() && t.len() <= 16384)
+        .ok_or_else(|| {
+            DomainError::new(
+                401,
+                "authentication_required",
+                "Sign in to Silicon Organizations first.",
+                "Use the silicon-organizations access token from Accounts.",
+            )
+        })?;
+    let account = verified_account(app, &token).await?;
     let enroll_app = app.clone();
     let enroll_uuid = account.uuid.clone();
     let enroll_token = token.clone();
@@ -321,6 +369,7 @@ pub async fn effects(
     for (i, e) in out.events.iter().enumerate() {
         sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,team,app,data,hidden_from) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(event_key) DO NOTHING").bind(&org.org_id).bind(format!("{op}:event:{i}")).bind(now()).bind(&e.kind).bind(&e.actor).bind(&e.member).bind(&e.team).bind(&e.app).bind(&e.data).bind(&e.hidden_from).execute(&mut **tx).await?;
     }
+    people::record_events(tx, org, out, op).await?;
     for (i, n) in out.notifications.iter().enumerate() {
         enqueue(
             tx,
@@ -366,7 +415,7 @@ async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
 }
 async fn meta(State(app): State<App>) -> Json<Value> {
     Json(
-        json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"telemetry":false}),
+        json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"interface_api_documentation_url":format!("{}/docs/interfaces",app.config.public_url),"openapi_url":format!("{}/v1/openapi.json",app.config.public_url),"telemetry":false}),
     )
 }
 fn configure_tls() {
@@ -425,6 +474,10 @@ async fn main() -> anyhow::Result<()> {
         ),
         app_secret,
         public_url: env("ORGANIZATIONS_PUBLIC_URL", "http://localhost:8661"),
+        contacts_url: contacts::origin(&env(
+            "ORGANIZATIONS_CONTACTS_URL",
+            "https://contacts.teamofsilicons.com",
+        ))?,
         apps_url: env("ORGANIZATIONS_APPS_URL", "https://apps.teamofsilicons.com"),
         ting_url: env(
             "ORGANIZATIONS_TING_URL",
@@ -456,6 +509,7 @@ async fn main() -> anyhow::Result<()> {
         accounts: AccountsClient::new(&config.accounts_url)?,
         config: Arc::new(config),
         http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(20))
             .build()?,
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -473,9 +527,51 @@ async fn main() -> anyhow::Result<()> {
         .route("/healthz", get(health))
         .route("/readyz", get(health))
         .route("/v1/meta", get(meta))
+        .route(
+            "/v1/openapi.json",
+            get(|| async {
+                (
+                    [("Content-Type", "application/json")],
+                    include_str!("../../../docs/openapi.json"),
+                )
+            }),
+        )
         .merge(api::routes())
+        .merge(people::routes())
+        .merge(contacts::routes())
+        .merge(integrations::routes())
         .merge(logos::routes())
         .merge(live::routes())
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin(tower_http::cors::Any)
+                .allow_methods([
+                    axum::http::Method::GET,
+                    axum::http::Method::POST,
+                    axum::http::Method::PATCH,
+                    axum::http::Method::PUT,
+                    axum::http::Method::DELETE,
+                ])
+                .allow_headers([
+                    axum::http::header::AUTHORIZATION,
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderName::from_static("idempotency-key"),
+                ])
+                .expose_headers([
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::header::CONTENT_DISPOSITION,
+                ]),
+        )
+        .route("/v1/dev/outbox", get(api::dev_outbox))
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response
+                    .headers_mut()
+                    .entry(axum::http::header::CACHE_CONTROL)
+                    .or_insert("no-store".parse().unwrap());
+                response
+            },
+        ))
         // JSON only, matching the site proxy; logo uploads read the raw body with their own cap.
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .with_state(state);

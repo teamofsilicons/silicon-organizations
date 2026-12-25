@@ -75,7 +75,7 @@ The package run verifies source `1195e5b`; the later frontend redesign and logo 
 
 ### 2026-11-04: reference redesign and logo uploads
 
-- The frontend follows Accounts `web/blank-canvas` at `9dc6583`: neutral system typography, light palette, inset shell, durable section URLs, and accessible mobile navigation. [`ux-redesign.json`](evidence/ux-redesign.json) records 64 responsive fixture screenshots under both system preferences, including the creation and invitation steps.
+- The frontend follows Silicon Accounts through the shared `@teamofsilicons/silicon-ui` package: Allo type, light palette, durable section URLs, and accessible mobile navigation. The design before it is recorded below. [`ux-redesign.json`](evidence/ux-redesign.json) records 64 responsive fixture screenshots under both system preferences, including the creation and invitation steps.
 - A real local browser session uploaded a synthetic PNG, removed and restored its preview, reviewed and created an organization, signed in with the new work account, invited a Carbon into a team, and saved/reloaded the logo in settings. No live account or external email was used.
 - [`logo-api.json`](evidence/logo-api.json) records 30 real HTTP checks for valid raster processing, malformed or oversized files, access controls, idempotency and logo ownership. [`logo-cli.json`](evidence/logo-cli.json) records seven public-API CLI scenarios, including lost responses and unchanged-logo preservation.
 - [`creation-recovery-ui.json`](evidence/creation-recovery-ui.json) covers four browser error/reload scenarios; [`recovery.json`](evidence/recovery.json) records 34 isolated process, concurrency and recovery checks, including preserving a pending logo while expired drafts are pruned.

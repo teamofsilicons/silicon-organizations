@@ -2,6 +2,7 @@
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { signIn } from "./fixture-session";
 const base = process.env.SCREENS_BASE || "http://localhost:8661";
 async function main() {
   const browser = await chromium.launch();
@@ -14,6 +15,7 @@ async function main() {
       { code: 409, status: "none", keep: false },
     ]) {
       const context = await browser.newContext();
+      await signIn(context, base);
       const page = await context.newPage();
       const requests: { key: string; body: unknown }[] = [];
       const errors: string[] = [];

@@ -1,0 +1,145 @@
+/* The app's pages, on Silicon Accounts' rules: a page bar, then a centred 896px column of sections. A section is an h2
+   8px over one white bordered list or box, 32px from the next. Rows are 8px high and 12px at the sides. */
+
+.brand { --sq-r: var(--radius-container); --sq-fill: transparent; display: inline-flex; min-width: 0; align-items: center; gap: var(--space-group); margin: calc(var(--space-related) * -1); padding: var(--space-related); background: var(--sq-fill); color: var(--foreground); font-size: var(--text-base); font-weight: 500; text-decoration: none; }
+.brand:hover { color: var(--foreground); }
+.brand:focus-visible { outline: none; --sq-fill: var(--surface-muted); color: var(--foreground); }
+.brand svg { width: auto; height: 11px; flex: none; }
+.brand b { color: var(--text-muted); font-weight: 500; }
+.brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The sidebar's icons at 18px and labels at 16px, as on Accounts. */
+.nav svg { width: 18px; height: 18px; }
+.nav a { font-size: var(--text-base); }
+
+.page { display: grid; width: 100%; max-width: calc(var(--page-narrow) + 2 * var(--gutter)); grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-section); margin-inline: auto; padding: 0 var(--gutter) var(--page-end); }
+.page > .lead:first-child { margin-top: var(--space-section); }
+.lead { max-width: 70ch; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+
+.section { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--space-related); margin-top: var(--space-section); }
+.sectionHead { display: grid; gap: var(--space-tight); }
+.sectionTitle { display: flex; align-items: center; gap: var(--space-related); }
+.sectionTitle h2 { color: var(--foreground); font: var(--h2); letter-spacing: var(--h2-tracking); }
+.sectionTitle > :last-child:not(:first-child, .count) { margin-left: auto; }
+.description { max-width: 70ch; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+
+.rows, .box { --sq-r: var(--radius-container); --sq-fill: var(--surface); --sq-stroke: var(--border); display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 1px solid var(--sq-stroke); background: var(--sq-fill); list-style: none; }
+.rows { overflow: hidden; }
+.rows[data-tone="danger"] { --sq-stroke: color-mix(in oklab, var(--danger) 35%, var(--border)); }
+.box { gap: var(--space-section); padding: var(--space-comfort); }
+.rows > * + * { border-top: 1px solid var(--border-subtle); }
+/* A long list only lays out what is on screen. */
+.rows > li { content-visibility: auto; contain-intrinsic-size: auto 57px; }
+
+.row, .link { display: flex; min-width: 0; align-items: center; gap: var(--space-group); padding: var(--space-related) var(--space-group); }
+.link { width: 100%; border: 0; background: none; color: inherit; text-align: left; text-decoration: none; cursor: pointer; transition: background-color var(--duration-fast) var(--ease-standard); }
+.link:hover { color: inherit; }
+@media (hover: hover) and (pointer: fine) { .link:hover { background: var(--neutral-1); } }
+.link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-container); background: none; box-shadow: none; color: inherit; text-decoration: none; }
+.text { display: grid; min-width: 0; flex: 1; }
+.rowTitle, .rowDetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowTitle { color: var(--foreground); font: var(--body); letter-spacing: var(--body-tracking); }
+.rowDetail { color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+.actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-related); }
+.chevron { flex: none; color: var(--text-muted); }
+.tile { --sq-r: var(--radius-control); --sq-fill: var(--surface-muted); display: grid; width: 28px; height: 28px; flex: none; place-items: center; background: var(--sq-fill); color: var(--text-secondary); }
+
+/* A Carbon is round and a Silicon is square, as in the mark. */
+.silicon { --avatar-radius: var(--radius-control); --avatar-corner-shape: squircle; }
+
+/* An organization's mark: its logo, or its initial on two of the Silicon colours. */
+.mark { --sq-r: calc(var(--mark-size) * .22); display: grid; width: var(--mark-size); height: var(--mark-size); flex: none; place-items: center; overflow: hidden; background: linear-gradient(135deg, var(--mark-from), var(--mark-to)); color: var(--neutral-0); font-size: calc(var(--mark-size) * .46); font-weight: 600; line-height: 1; }
+.mark[data-logo] { border: 1px solid var(--border-subtle); background: var(--surface); }
+.mark img { width: 100%; height: 100%; object-fit: contain; }
+
+.identity { display: flex; min-width: 0; align-items: center; gap: var(--space-section); padding-top: var(--space-block); }
+.identity > div { display: grid; min-width: 0; justify-items: start; gap: var(--space-related); }
+.identity h1 { max-width: 100%; overflow-wrap: anywhere; color: var(--foreground); font: var(--h1); letter-spacing: var(--h1-tracking); }
+.since { color: var(--text-muted); font: var(--small); letter-spacing: var(--small-tracking); }
+/* The account id as a soft chip in the mono face; a press copies it. */
+.chip.chip { max-width: 100%; font-family: var(--font-mono); font-weight: 400; letter-spacing: 0; }
+
+/* Cards three across, as Accounts draws Silicons: art washed in the mark's colours over a short strip of words. */
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-group); margin: 0; padding: 0; list-style: none; }
+.card { --sq-r: var(--radius-container); --sq-fill: var(--surface); --sq-stroke: var(--border); display: grid; width: 100%; min-width: 0; height: 100%; grid-template-rows: auto 1fr; padding: 0; overflow: hidden; border: 1px solid var(--sq-stroke); background: var(--sq-fill); color: var(--foreground); text-align: left; text-decoration: none; cursor: pointer; transition: box-shadow var(--duration-fast) var(--ease-standard), translate var(--duration-fast) var(--ease-standard); }
+.card:hover { color: var(--foreground); }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .card:hover { box-shadow: var(--shadow-raised); translate: 0 -2px; } }
+.cardArt { display: grid; aspect-ratio: 5 / 2; place-items: center; background: linear-gradient(to bottom, color-mix(in oklab, var(--mark-from) 20%, var(--surface)), color-mix(in oklab, var(--mark-to) 9%, var(--surface)) 72%, var(--surface)); }
+.cardArt[data-plain] { background: linear-gradient(to bottom, var(--surface-muted), var(--surface)); color: var(--text-muted); }
+.cardWords { display: grid; min-width: 0; align-content: start; padding: var(--space-related) var(--space-inset) var(--space-group); }
+.cardName { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-related); font: var(--h3); letter-spacing: var(--h3-tracking); }
+.cardName > span:first-child, .cardWords > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cardWords > small { color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+
+/* Overview's counts, each a way into its section. */
+.count { color: var(--text-secondary); }
+.stat { display: flex; align-items: center; justify-content: space-between; gap: var(--space-group); padding: var(--space-inset); }
+.stat > span { display: grid; }
+.stat strong { font: var(--h1); font-variant-numeric: tabular-nums; letter-spacing: var(--h1-tracking); }
+.stat span span { color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+
+.form { display: grid; width: 100%; min-width: 0; max-width: 560px; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.form > button, .form > a { justify-self: start; }
+[role="dialog"] .form { max-width: none; }
+.formActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related); }
+[role="dialog"] .formActions { justify-content: flex-end; }
+.fieldset { display: grid; min-width: 0; gap: var(--space-group); margin: 0; padding: 0; border: 0; }
+.fieldset legend { margin-bottom: var(--space-related); padding: 0; color: var(--foreground); font: var(--label); letter-spacing: var(--label-tracking); }
+.help { max-width: 70ch; color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: var(--space-related); }
+.results { display: grid; justify-items: start; gap: var(--space-tight); }
+.results small { color: var(--text-muted); }
+.secret { display: block; padding: var(--space-group) var(--space-inset); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; user-select: all; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); margin-top: var(--space-section); }
+.toolbar > :first-child { min-width: min(100%, 260px); flex: 1; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; gap: var(--space-section); }
+.more { display: flex; justify-content: center; gap: var(--space-related); margin-top: var(--space-related); }
+.empty { padding: var(--space-block) 0; }
+
+/* The activity log: a section per day, each event a row that opens to what it recorded. */
+.feed { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.event summary { list-style: none; }
+.event summary::-webkit-details-marker { display: none; }
+.event[open] .chevron { rotate: 90deg; }
+.time { flex: none; color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.facts { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: var(--space-tight) var(--space-inset); margin: 0; padding: var(--space-tight) var(--space-group) var(--space-group) calc(28px + 2 * var(--space-group)); font: var(--small); letter-spacing: var(--small-tracking); }
+.facts dt { color: var(--text-secondary); }
+.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* One calm card in the middle of the page: signed out, or an invitation. */
+.center { display: grid; min-height: 100dvh; place-items: center; padding: var(--gutter); }
+.notice { --sq-r: var(--radius-overlay); --sq-fill: var(--surface); --sq-stroke: var(--border); display: grid; width: min(100%, 480px); grid-template-columns: minmax(0, 1fr); gap: var(--space-section); padding: clamp(24px, 5vw, 40px); border: 1px solid var(--sq-stroke); background: var(--sq-fill); box-shadow: var(--shadow-raised); }
+.notice h1 { font: var(--h1); letter-spacing: var(--h1-tracking); }
+.notice p { overflow-wrap: anywhere; }
+
+/* Finding a person: a field with its suggestions under it. */
+.picker { position: relative; display: grid; gap: var(--space-related); }
+.suggestions { position: absolute; z-index: var(--layer-popover); inset: calc(100% + var(--space-tight)) 0 auto; display: grid; max-height: 280px; gap: var(--space-tight); padding: var(--space-tight); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-raised); box-shadow: var(--shadow-floating); }
+.suggestions ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.suggestions li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-group); padding: var(--space-related); border-radius: var(--radius-control); cursor: pointer; }
+.suggestions li:is(:hover, [aria-selected="true"]) { background: var(--surface-muted); }
+.suggestions small { padding-inline: var(--space-related); color: var(--text-secondary); font: var(--small); }
+.field { position: relative; }
+.person { display: flex; min-width: 0; align-items: center; gap: var(--space-group); }
+.person > span:last-child { display: grid; min-width: 0; }
+.preview { padding: var(--space-related) var(--space-group); border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--surface-muted); }
+
+@media (prefers-reduced-motion: reduce) { .link, .card { transition: none; } .card:hover { translate: none; } }
+@media (max-width: 639px) {
+  /* A page bar's second button keeps its icon, so the title has room. */
+  .wideOnly { display: none; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cards[data-stats] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-related); }
+  .stat { padding: var(--space-group); }
+  .stat > svg { display: none; }
+  .row[data-wide] { flex-wrap: wrap; }
+  .row[data-wide] .actions { width: 100%; justify-content: flex-start; padding-left: calc(28px + var(--space-group)); }
+}
+/* In a dialog the suggestions take their own room, so the dialog's edge never cuts them. */
+[role="dialog"] .suggestions { position: static; max-height: 220px; box-shadow: none; }
+.vote { display: grid; gap: var(--space-tight); padding: var(--space-group); }
+.vote .formActions { margin-top: var(--space-tight); }
+.invitation { grid-template-rows: auto 1fr; gap: var(--space-section); }
+.invitation > .brand { margin: 0; justify-self: start; }

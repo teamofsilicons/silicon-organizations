@@ -68,6 +68,7 @@ export interface Invite {
   org_id?: string;
   org_name?: string;
   target: string;
+  target_uuid?: string | null;
   handle: string;
   teams: string[];
   team_admins: string[];
@@ -117,7 +118,11 @@ export interface OrgDetail {
   votes: Vote[];
   capabilities: Capabilities;
 }
-export type OrgSummary = Pick<Organization, "org_id" | "name" | "logo_url">;
+export type OrgSummary = Pick<Organization, "org_id" | "name" | "logo_url"> & {
+  work_account?: Account;
+  owner?: boolean;
+  admin?: boolean;
+};
 export interface Me {
   account: Account;
   organizations: OrgSummary[];
@@ -128,6 +133,7 @@ export interface LogEntry {
   kind: string;
   actor: string;
   member: string | null;
+  team?: string | null;
   app: string | null;
   occurred_at: number;
   data: Record<string, unknown>;

@@ -10,13 +10,13 @@ pub fn routes() -> Router<App> {
         .route("/v1/orgs/{org}", get(show).patch(update))
         .route("/v1/orgs/{org}/actions", post(action))
         .route("/v1/orgs/{org}/logs", get(logs))
+        .route("/v1/orgs/{org}/publishing-policy", get(publishing_policy))
         .route("/v1/invites/{id}", get(invite))
         .route("/v1/invites/{id}/{answer}", post(answer_invite))
         .route("/v1/apps", get(apps))
         .route("/v1/reports", post(report))
-        .route("/v1/dev/outbox", get(dev_outbox))
 }
-async fn lock_operation(
+pub(super) async fn lock_operation(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: &str,
 ) -> ApiResult<Option<String>> {
@@ -99,14 +99,22 @@ async fn validate_token_replay(app: &App, response: &Value) -> ApiResult<()> {
     let token = response["access_token"]
         .as_str()
         .ok_or_else(|| internal("Cached authentication result has no access token."))?;
-    if !app.app().introspect(token).await?.active {
+    if let Err(e) = verified_account(app, token).await {
+        if e.0.status != 401 {
+            return Err(e);
+        }
         return Err(DomainError::new(401,"invalid_grant","The recovered sign-in is no longer active. Its original expiry and revocation still apply.","Start a fresh sign-in; the original grant cannot create another session.").into());
     }
     Ok(())
 }
 async fn me(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let a = actor(&app, &headers).await?;
-    let linked = app.app().organization_linked_accounts(&a.token).await?;
+    let token = bearer(&headers).unwrap_or_default();
+    let accounts = app.app();
+    // Read beside the sign-in check, whose refusal comes first.
+    let (a, linked) = tokio::try_join!(actor(&app, &headers), async {
+        Ok(accounts.organization_linked_accounts(&token).await)
+    })?;
+    let linked = linked?;
     let invited_ids: BTreeSet<String> = linked["invitation_ids"]
         .as_array()
         .cloned()
@@ -208,6 +216,15 @@ async fn show(
     let a = actor(&app, &headers).await?;
     let org = load(&app, &handle(&org)?).await?;
     Ok(Json(org.visible(&a.account.uuid)?))
+}
+async fn publishing_policy(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let a = actor(&app, &headers).await?;
+    let org = load(&app, &handle(&id)?).await?;
+    integrations::policy_view(&org, &a.account.uuid)
 }
 async fn create(
     State(app): State<App>,
@@ -356,6 +373,19 @@ async fn action(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
+    action_as(app, org_id, headers, body, a, None).await
+}
+
+/// Shared mutation path: integrations supply an independently verified actor,
+/// then use the same locking, current permissions, recovery and audit logic.
+pub(super) async fn action_as(
+    app: App,
+    org_id: String,
+    headers: HeaderMap,
+    body: Value,
+    a: Actor,
+    integration_app: Option<&str>,
+) -> ApiResult<Json<Value>> {
     let org_id = handle(&org_id)?;
     let action = field(&body, "action")?;
     // Reject unauthorized updates before creating durable operation metadata.
@@ -382,7 +412,7 @@ async fn action(
     if let Some(r) = op.response {
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(
-            replay_action(&app, &org_id, &a.account.uuid, &body, r).await?,
+            replay_action(&app, &org_id, &a.account.uuid, &body, r, integration_app).await?,
         ));
     }
     let mut tx = app.db.begin().await?;
@@ -390,11 +420,22 @@ async fn action(
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(
-            replay_action(&app, &org_id, &a.account.uuid, &body, app.unseal(&r)?).await?,
+            replay_action(
+                &app,
+                &org_id,
+                &a.account.uuid,
+                &body,
+                app.unseal(&r)?,
+                integration_app,
+            )
+            .await?,
         ));
     }
     let mut org = locked(&mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
+    if let Some(app_id) = integration_app {
+        integrations::require_access(&org, &a.account.uuid, app_id)?;
+    }
     let resolved_logo = if action == "update" {
         if !org.capabilities(&a.account.uuid).admin {
             return Err(DomainError::forbidden(
@@ -448,16 +489,26 @@ async fn action(
                     )
                     .into());
                 }
+                let target =
+                    if let Some(saved) = prepared_load(&app, &op.id, "link-recipient").await? {
+                        saved
+                    } else {
+                        let peer = app.app().resolve(field(&body, "target_id")?).await?;
+                        people::check_selection(&body, &peer.uuid)?;
+                        prepared(&app, &op.id, "link-recipient", &json!({"uuid":peer.uuid})).await?
+                    };
+                let peer = field(&target, "uuid")?;
                 out.response = app
                     .app()
                     .organization_account_action(
                         &org_id,
                         &member,
                         "link-request",
-                        &json!({"target_id":field(&body,"target_id")?}),
+                        &json!({"target_id":peer}),
                         &op.id,
                     )
                     .await?;
+                people::record(&mut tx, &op.id, None, &a.account.uuid, Some(peer)).await?;
                 // Target identity is never written to the org's audit log or member projection.
                 out.event(
                     "silicon.link_requested",
@@ -555,6 +606,7 @@ async fn action(
                 } else {
                     app.app().lookup_by_id(&i.target).await?.uuid
                 };
+                people::check_selection(&body, &target_uuid)?;
                 input["account_uuid"] = target_uuid.into();
             } else {
                 input["email"] = i.target.clone().into();
@@ -641,6 +693,11 @@ async fn action(
             .await?;
     }
     save_org(&mut tx, &org).await?;
+    if let Some(app_id) = integration_app {
+        for event in &mut out.events {
+            event.app = Some(app_id.into());
+        }
+    }
     effects(&mut tx, &org, &out, &op.id).await?;
     let result = if org.member(&a.account.uuid).is_ok() {
         let mut result = org.visible(&a.account.uuid)?;
@@ -665,9 +722,13 @@ async fn replay_action(
     actor: &str,
     input: &Value,
     receipt: Value,
+    integration_app: Option<&str>,
 ) -> ApiResult<Value> {
     let org = load(app, org_id).await?;
     org.member(actor)?;
+    if let Some(app_id) = integration_app {
+        integrations::require_access(&org, actor, app_id)?;
+    }
     let caps = org.capabilities(actor);
     if receipt.get("stk").is_some_and(|v| !v.is_null()) {
         let allowed = if input["action"] == "silicon_create" {
@@ -1057,6 +1118,16 @@ async fn answer_invite(
             accepted
         }
     };
+    // Bind an email invitation only after Accounts verifies its recipient. Keep
+    // the personal account out of the organization view and audit log.
+    let proven_actor = a.as_ref().filter(|_| proof.is_none());
+    if let Some(peer) = proven_actor
+        .map(|a| a.account.uuid.as_str())
+        .or_else(|| result.pointer("/work_account/uuid").and_then(Value::as_str))
+    {
+        sqlx::query("UPDATE people_invitations SET recipient=$2 WHERE invitation_id=$1 AND recipient IS NULL")
+            .bind(&id).bind(peer).execute(&mut *tx).await?;
+    }
     org.version += 1;
     save_org(&mut tx, &org).await?;
     effects(&mut tx, &org, &out, &op.id).await?;
@@ -1102,10 +1173,12 @@ async fn logs(
     {
         return Err(DomainError::forbidden("You cannot view this team's logs.").into());
     }
-    let after = q
-        .get("after")
+    // Oldest first from `after`, or newest first from `before` with `order=desc`.
+    let newest_first = q.get("order").is_some_and(|s| s == "desc");
+    let from = q
+        .get(if newest_first { "before" } else { "after" })
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0);
+        .unwrap_or(if newest_first { i64::MAX } else { 0 });
     let limit = q
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
@@ -1120,9 +1193,29 @@ async fn logs(
         }
     }
     let exporting = q.get("format").is_some_and(|s| s == "csv");
-    let rows=sqlx::query("SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3").bind(&org_id).bind(after).bind(if exporting{i64::MAX}else{10001}).fetch_all(&app.db).await?;
+    // Rows are narrowed below, so a narrowed read looks further than one page.
+    let narrowed = !c.admin
+        || ["member", "team", "app", "kind", "from", "to"]
+            .iter()
+            .any(|k| q.contains_key(*k));
+    let rows = sqlx::query(if newest_first {
+        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3"
+    } else {
+        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3"
+    })
+    .bind(&org_id)
+    .bind(from)
+    .bind(if exporting {
+        i64::MAX
+    } else if narrowed {
+        10001
+    } else {
+        limit
+    })
+    .fetch_all(&app.db)
+    .await?;
     let mut events = Vec::new();
-    let mut cursor = after;
+    let mut cursor = from;
     for r in rows {
         cursor = r.get("id");
         let hidden: Option<String> = r.get("hidden_from");
@@ -1211,9 +1304,11 @@ async fn logs(
         )
             .into_response())
     } else {
-        let has_more: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)",
-        )
+        let has_more: bool = sqlx::query_scalar(if newest_first {
+            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id<$2)"
+        } else {
+            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)"
+        })
         .bind(&org_id)
         .bind(cursor)
         .fetch_one(&app.db)
@@ -1286,7 +1381,7 @@ async fn report(
     tx.commit().await?;
     Ok(Json(r))
 }
-async fn dev_outbox(State(app): State<App>) -> ApiResult<Json<Value>> {
+pub(super) async fn dev_outbox(State(app): State<App>) -> ApiResult<Json<Value>> {
     if app.config.environment != "development" {
         return Err(DomainError::missing("Route not found.").into());
     }

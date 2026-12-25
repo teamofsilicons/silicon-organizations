@@ -43,6 +43,7 @@ class InstallTest(unittest.TestCase):
             config = (root / 'etc/organizations-caddy/Caddyfile').read_text()
             self.assertIn('@api path /v1/* /healthz /readyz', config)
             self.assertIn('reverse_proxy 127.0.0.1:8661', config)
+            self.assertIn('match header Content-Type application/json*', config)
             self.assertIn('OnCalendar=hourly', (root / 'etc/systemd/system/organizations-backup.timer').read_text())
             self.assertEqual((root / 'etc/organizations/api.env').stat().st_mode & 0o777, 0o600)
             self.assertTrue((root / 'opt/organizations/current').is_symlink())

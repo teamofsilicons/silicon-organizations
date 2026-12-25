@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-accounts-client"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2642,6 +2642,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "silicon-publishing-policy",
  "thiserror",
  "url",
  "uuid",
@@ -2656,6 +2657,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "image",
  "rand 0.9.5",
  "reqwest 0.13.5",
@@ -2664,9 +2666,11 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "silicon-accounts-client",
+ "silicon-organizations-client",
  "silicon-organizations-core",
  "silicon-ting-client",
  "sqlx",
+ "strsim",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -2674,6 +2678,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "silicon-publishing-policy"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
