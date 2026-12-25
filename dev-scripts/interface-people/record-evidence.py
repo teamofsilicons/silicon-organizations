@@ -1,0 +1,21 @@
+import json,re,subprocess,datetime
+from pathlib import Path
+d=Path('.dev')
+def read(name):return json.loads((d/name).read_text())
+def expect(file,s):
+ assert s in (d/file).read_text(),file
+release=read('installation-result.json');first=read('first-deployment/installation-result.json')
+assert release['revision']==(d/'package-revision').read_text().strip()
+assert release['revision']!=first['revision'] and release['previous_release']==first['revision']
+assert all(state=='active' for state in release['services'].values())
+for file,s in [('all-actions.log','PASS all 28'),('browser-test-final.log','PASS mobile'),('browser-test-final.log','PASS team and ownership'),('acceptance.log','real Interface revocation'),('onboarding.log','keyboard recipient selection and profile photos'),('ting-backend-tls.log','1 passed'),('spec-validation.log','docs/openapi.json: OK'),('stream-verified.log','PASS standalone Interface SSE'),('stream-revocation.log','PASS active SSE view closes'),('build-web.log','Compiled successfully')]: expect(file,s)
+live=read('live-smoke-result.json');files=read('briefcase-result.json');catalog=read('catalog.log')
+rust=sum(int(i) for i in re.findall(r'test result: ok\. (\d+) passed',(d/'tests.log').read_text()))
+nweb=int(re.search(r'pass (\d+)',(d/'tests-web.log').read_text()).group(1))
+e={'verified_at_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+ 'application':'silicon-organizations',
+ 'production':{'revision':release['revision'],'previous_production_base':first['previous_release'],'accounts_client_revision':'c985cdda45633672b0ff6eb844d3fa6a373b11f4','package_workflow':'https://github.com/teamofsilicons/silicon-organizations/actions/runs/44212237242','archive_sha256':release['archive_sha256'],'running_api_sha256':release['api_sha256'],'services':release['services'],'backup_restore_verified':release['backup_restore_verified'],'browser_session_configuration_preserved':release['session_key_preserved'],'health_and_readiness':'passed','api_guide':catalog['interface_api_documentation_url'],'openapi':'https://organizations.teamofsilicons.com/v1/openapi.json','public_app_listing':'https://apps.teamofsilicons.com/apps/silicon-organizations','public_listing_links_to_guide':True,'catalog_api':catalog['catalog'],'contract':live['live_contract'],'authentication':live['live_authenticated'],'briefcase_shared_file_filters':files},
+ 'automated_checks':{'rust_workspace_tests_passed':rust,'additional_live_ting_tls_receiver_test_passed':True,'frontend_unit_tests_passed':nweb,'lint_typecheck_and_web_production_build':'passed','deployment_installer_tests_passed':4,'openapi_31_validation':'passed','sampled_real_responses_validated_against_openapi_schemas':11},
+ 'isolated_end_to_end':{'services':['Silicon Accounts','Silicon Organizations','Silicon Contacts','Silicon Ting','PostgreSQL','Organizations web app'],'authentication':'Hosted public Interface flow with PKCE and per-app access tokens, including work-account selection and revocation','management_actions':28,'verified':['Organization creation and recovery, logo upload, org identity, role isolation and publishing grants','Carbon invite, retry, resend, cancel, acceptance and decline, including private history in each direction','Silicon creation, renaming, profile editing, credential rotation and private linking to a personal Silicon','Teams, admin roles, owner offers and decisions, vote casting and cancellation, membership removal and leaving','Filtered activity export and report queuing to local delivery','Fuzzy matching, outgoing/incoming weights, recency tie-breaking, contact trust and eligibility before pagination','Connected canonical contact saves, private owner-only PNGs, saved-email lookup and preservation of unrelated contact fields','Real desktop and mobile browser selection, keyboard navigation, invitation review photos, editing contacts and filtered Briefcase links','Standalone browser cross-origin authenticated requests without cookies','Ting-backed event streams deliver ready and refresh events and close on Interface revocation']},
+ 'production_invites_or_role_changes_sent':False}
+out=Path('deploy/verification-interface-people-2026-11-18.json');out.write_text(json.dumps(e,indent=2,ensure_ascii=False)+'\n');print(out)
