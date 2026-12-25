@@ -1152,6 +1152,27 @@
             }
           },
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "With order=desc, the next_cursor of the page before.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "description": "desc reads newest first and pages with before. Without it, oldest first and after.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desc"
+              ]
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,

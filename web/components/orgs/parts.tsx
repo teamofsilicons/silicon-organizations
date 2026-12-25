@@ -1,38 +1,28 @@
 "use client";
-import { useRef, useState, type ReactNode, type AnchorHTMLAttributes } from "react";
+import {
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, X } from "lucide-react";
-import { Button } from "@/components/silicon-ui/button/button";
-import buttonStyles from "@/components/silicon-ui/button/button.module.css";
-import { Input } from "@/components/silicon-ui/input/input";
-import { Select } from "@/components/silicon-ui/select/select";
-import { Checkbox } from "@/components/silicon-ui/checkbox/checkbox";
-import { Alert } from "@/components/silicon-ui/alert/alert";
+import { ChevronRight, X } from "lucide-react";
+import { Alert } from "@teamofsilicons/silicon-ui/alert";
+import { Avatar } from "@teamofsilicons/silicon-ui/avatar";
+import { Badge } from "@teamofsilicons/silicon-ui/badge";
+import { Button } from "@teamofsilicons/silicon-ui/button";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
+import { Checkbox } from "@teamofsilicons/silicon-ui/checkbox";
+import { Input } from "@teamofsilicons/silicon-ui/input";
+import { Select } from "@teamofsilicons/silicon-ui/select";
+import { SiliconImage } from "@teamofsilicons/silicon-ui/provider";
+import { Skeleton } from "@teamofsilicons/silicon-ui/skeleton";
 import { api, message } from "@/lib/api";
-import type { Settings, Team } from "@/lib/types";
-export { Button, Input, Select, Checkbox, Alert };
-export function ActionLink({
-  variant = "primary",
-  className,
-  ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement> & {
-  variant?: "primary" | "secondary";
-}) {
-  return (
-    <a
-      {...props}
-      data-variant={variant}
-      className={[
-        buttonStyles.button,
-        buttonStyles[variant],
-        buttonStyles.md,
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    />
-  );
-}
+import type { Account, OrgSummary, Settings, Team } from "@/lib/types";
+import styles from "./orgs.module.css";
+export { Alert, Badge, Button, ButtonLink, Checkbox, Input, Select, styles };
+
 export function Problem({ error }: { error: unknown }) {
   return error ? (
     <Alert tone="danger" title="This could not be completed">
@@ -40,60 +30,174 @@ export function Problem({ error }: { error: unknown }) {
     </Alert>
   ) : null;
 }
-export function Card({
-  children,
+/** The column under a page's bar. */
+export const Page = ({ children }: { children: ReactNode }) => (
+  <div className={styles.page}>{children}</div>
+);
+export const Lead = ({ children }: { children: ReactNode }) => (
+  <p className={styles.lead}>{children}</p>
+);
+export const Loading = ({ label }: { label: string }) => (
+  <div className={styles.section}>
+    <Skeleton label={label} avatar lines={4} />
+  </div>
+);
+/** A titled part of a page: rows in one bordered list, or a box when `box` holds a form. */
+export function Section({
   title,
+  count,
+  description,
+  action,
+  tone,
+  box,
+  children,
 }: {
+  title: string;
+  count?: number;
+  description?: ReactNode;
+  action?: ReactNode;
+  tone?: "danger";
+  box?: boolean;
   children: ReactNode;
-  title?: string;
 }) {
   return (
-    <section className="org-card" data-sq="surface">
-      {title ? <h2>{title}</h2> : null}
-      {children}
+    <section className={styles.section} aria-label={title}>
+      <div className={styles.sectionHead}>
+        <div className={styles.sectionTitle}>
+          <h2>{title}</h2>
+          {count ? (
+            <span className={styles.count}>
+              <Badge size="sm">{count}</Badge>
+            </span>
+          ) : null}
+          {action}
+        </div>
+        {description ? (
+          <p className={styles.description}>{description}</p>
+        ) : null}
+      </div>
+      {box ? (
+        <div data-sq="surface" className={styles.box}>
+          {children}
+        </div>
+      ) : (
+        <ul data-sq="surface" className={styles.rows} data-tone={tone}>
+          {children}
+        </ul>
+      )}
     </section>
   );
 }
-export function Heading({
+/** One row. With `href` the whole row is a link; `wide` puts its buttons under the words on a phone. */
+export function Row({
+  lead,
   title,
-  description,
+  detail,
+  href,
+  wide,
   children,
-  eyebrow,
 }: {
-  title: string;
-  description?: string;
+  lead?: ReactNode;
+  title: ReactNode;
+  detail?: ReactNode;
+  href?: string;
+  wide?: boolean;
   children?: ReactNode;
-  eyebrow?: string;
 }) {
-  return (
-    <div className="org-heading">
-      <div>
-        {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
-        <h1 tabIndex={-1}>{title}</h1>
-        {description ? <p>{description}</p> : null}
-      </div>
-      {children ? <div className="org-actions">{children}</div> : null}
-    </div>
+  const content = (
+    <>
+      {lead}
+      <span className={styles.text}>
+        <span className={styles.rowTitle}>{title}</span>
+        {detail ? <span className={styles.rowDetail}>{detail}</span> : null}
+      </span>
+      {children ? <span className={styles.actions}>{children}</span> : null}
+    </>
+  );
+  return href ? (
+    <li>
+      <a href={href} className={styles.link}>
+        {content}
+        <ChevronRight className={styles.chevron} size={16} aria-hidden="true" />
+      </a>
+    </li>
+  ) : (
+    <li className={styles.row} data-wide={wide || undefined}>
+      {content}
+    </li>
   );
 }
-export function Empty({
-  title,
-  children,
-  action,
+export const Tile = ({ children }: { children: ReactNode }) => (
+  <span data-sq="surface" className={styles.tile} aria-hidden="true">
+    {children}
+  </span>
+);
+
+type Pictured = Pick<Account, "display_name" | "id" | "pfp_url"> & {
+  account_pfp_url?: string | null;
+};
+/** An account's photo or initials: round for a Carbon, square for a Silicon. */
+export function AccountAvatar({
+  person,
+  size = "sm",
 }: {
-  title: string;
-  children: ReactNode;
-  action?: ReactNode;
+  person: Pictured;
+  size?: "sm" | "md" | "xl";
 }) {
+  const photo = person.pfp_url ?? person.account_pfp_url ?? undefined;
   return (
-    <div className="org-empty">
-      <Building2 size={32} />
-      <h2>{title}</h2>
-      <p>{children}</p>
-      {action}
-    </div>
+    <Avatar
+      aria-hidden="true"
+      size={size}
+      name={person.display_name || person.id || "Account"}
+      src={
+        photo?.startsWith("/v1/contacts/photos/")
+          ? photo.replace("/v1/", "/api/orgs/")
+          : photo
+      }
+      className={person.id?.startsWith("si:") ? styles.silicon : undefined}
+    />
   );
 }
+/** The two colours an organization without a logo is drawn in, always the same for the same id. */
+export function markColours(id: string): CSSProperties {
+  let sum = 0;
+  for (const character of id) sum = (sum * 31 + character.charCodeAt(0)) % 997;
+  const pair = (sum % 4) + 1;
+  return {
+    "--mark-from": `var(--silicon-mark-${pair}-from)`,
+    "--mark-to": `var(--silicon-mark-${pair}-to)`,
+  } as CSSProperties;
+}
+export function OrgMark({
+  org,
+  size = 28,
+}: {
+  org: Pick<OrgSummary, "org_id" | "name" | "logo_url">;
+  size?: number;
+}) {
+  return (
+    <span
+      data-sq="surface"
+      data-logo={org.logo_url ? "" : undefined}
+      className={styles.mark}
+      style={
+        {
+          ...markColours(org.org_id),
+          "--mark-size": `${size}px`,
+        } as CSSProperties
+      }
+      aria-hidden="true"
+    >
+      {org.logo_url ? (
+        <SiliconImage src={org.logo_url} alt="" width={size} height={size} />
+      ) : (
+        (org.name.trim()[0] ?? org.org_id[0])?.toUpperCase()
+      )}
+    </span>
+  );
+}
+
 export function date(value: number | string | undefined) {
   if (!value) return "—";
   const d = new Date(
@@ -103,9 +207,21 @@ export function date(value: number | string | undefined) {
     ? "—"
     : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
-export function Tag({ children }: { children: ReactNode }) {
-  return <span className="org-tag">{children}</span>;
+
+const never = () => () => {};
+/** A date in the reader's own time zone, which the server cannot know: it fills in when the page starts. */
+export function When({ value }: { value: number | string | undefined }) {
+  return (
+    <>
+      {useSyncExternalStore(
+        never,
+        () => date(value),
+        () => "…",
+      )}
+    </>
+  );
 }
+
 export function TeamPicker({
   teams,
   value,
@@ -118,7 +234,7 @@ export function TeamPicker({
   label?: string;
 }) {
   return (
-    <fieldset>
+    <fieldset className={styles.fieldset}>
       <legend>{label}</legend>
       {teams.length ? (
         teams.map((team) => (
@@ -139,11 +255,12 @@ export function TeamPicker({
           />
         ))
       ) : (
-        <p className="org-help">No teams yet.</p>
+        <p className={styles.help}>No teams yet.</p>
       )}
     </fieldset>
   );
 }
+type AppItem = { app_id: string; name: string };
 export function AppsPicker({
   label,
   value,
@@ -162,20 +279,18 @@ export function AppsPicker({
   const results = useQuery({
     queryKey: ["apps", search],
     queryFn: () =>
-      api<
-        | {
-            items?: { app_id: string; name: string }[];
-            apps?: { app_id: string; name: string }[];
-          }
-        | { app_id: string; name: string }[]
-      >(`/apps?q=${encodeURIComponent(search)}`),
+      api<{ items?: AppItem[]; apps?: AppItem[] } | AppItem[]>(
+        `/apps?q=${encodeURIComponent(search)}`,
+      ),
     enabled: !disabled && search.length > 0,
     staleTime: 30000,
   });
   const apps = Array.isArray(results.data)
     ? results.data
     : (results.data?.items ?? results.data?.apps ?? []);
-  const available = apps.filter((app) => !value.includes(app.app_id)).slice(0, 8);
+  const available = apps
+    .filter((app) => !value.includes(app.app_id))
+    .slice(0, 8);
   const exactId = /^[a-z0-9_-]+$/.test(search) ? search : null;
   const alreadySelected = exactId !== null && value.includes(exactId);
   const add = (id: string) => {
@@ -186,7 +301,7 @@ export function AppsPicker({
     input.current?.focus();
   };
   return (
-    <div className="org-form">
+    <div className={styles.fieldset}>
       <Input
         ref={input}
         label={label}
@@ -203,17 +318,18 @@ export function AppsPicker({
             if (exactId && !alreadySelected) add(exactId);
           }
         }}
-        description="Choose a catalog result, or enter an exact app ID and choose Add. You can also press Enter to add an exact ID."
+        description="Choose an app from the results, or type an exact app ID and press Enter."
       />
       {value.length ? (
-        <div className="org-tags">
+        <div className={styles.tags}>
           {value.map((id) => (
             <Button
               key={id}
               type="button"
-              variant="secondary"
+              variant="soft"
               size="sm"
               disabled={disabled}
+              aria-label={`Remove ${id}`}
               onClick={() => {
                 onChange(value.filter((item) => item !== id));
                 setNotice(`Removed ${id} from your selection.`);
@@ -221,17 +337,18 @@ export function AppsPicker({
               }}
             >
               {id}
-              <X size={12} />
-              <span className="sr-only">Remove {id}</span>
+              <X size={14} aria-hidden="true" />
             </Button>
           ))}
         </div>
       ) : null}
       {notice ? (
-        <p className="org-help" role="status">{notice}</p>
+        <p className={styles.help} role="status">
+          {notice}
+        </p>
       ) : null}
       {search ? (
-        <div className="org-app-results">
+        <div className={styles.results}>
           {available.map((app) => (
             <Button
               key={app.app_id}
@@ -241,21 +358,24 @@ export function AppsPicker({
               disabled={disabled}
               onClick={() => add(app.app_id)}
             >
-              {app.name}
-              <small>{app.app_id}</small>
+              {app.name} <small>{app.app_id}</small>
             </Button>
           ))}
           {results.isLoading ? (
-            <p className="org-help" role="status">Searching apps…</p>
+            <p className={styles.help} role="status">
+              Searching apps…
+            </p>
           ) : null}
           {!results.isFetching && results.isSuccess && !available.length ? (
-            <p className="org-help" role="status">
+            <p className={styles.help} role="status">
               {apps.length || alreadySelected
                 ? "Matching apps are already selected."
                 : `No catalog apps found for “${search}”. Try another name or add an exact app ID.`}
             </p>
           ) : null}
-          {exactId && !alreadySelected ? (
+          {exactId &&
+          !alreadySelected &&
+          !available.some((app) => app.app_id === exactId) ? (
             <Button
               type="button"
               variant="secondary"
@@ -284,7 +404,7 @@ export function PolicyFields({
   restrictOnly?: boolean;
 }) {
   return (
-    <div className="org-form">
+    <>
       {scope === "org" ? (
         <>
           <Select
@@ -321,11 +441,11 @@ export function PolicyFields({
           onChange={(excluded_apps) => onChange({ ...value, excluded_apps })}
         />
       ) : null}
-      <p className="org-help">
+      <p className={styles.help}>
         Accounts and Organizations are always allowed. Exclusions win over every
         extra grant. Changes sign work accounts out of apps they can no longer
         use.
       </p>
-    </div>
+    </>
   );
 }

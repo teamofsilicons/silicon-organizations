@@ -80,6 +80,7 @@ export function useSavedPeople() {
       return people;
     },
     enabled: Boolean(owner),
+    staleTime: 300000,
     retry: false,
   });
 }

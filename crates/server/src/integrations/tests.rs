@@ -651,3 +651,93 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     // The isolated suite retains unique fixtures, including immutable audit rows.
     Ok(())
 }
+
+#[tokio::test]
+async fn the_log_reads_newest_first_and_still_oldest_first() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    // Accounts answers for the token "live:<uuid>" and calls every other one inactive.
+    let accounts = Router::new()
+        .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
+            let uuid = body.strip_prefix("token=live%3A").map(str::to_owned);
+            Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
+        }))
+        .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
+            let uuid = body["access_token"].as_str().unwrap().trim_start_matches("live:").to_owned();
+            Json(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Owner"}))
+        }));
+    let server = serve(db.clone(), accounts).await?;
+    let id = format!("log-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let mut org = Organization::new(id.clone(), "Log".into(), None, now());
+    org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
+    sqlx::query(
+        "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
+    )
+    .bind(&id)
+    .bind(serde_json::to_value(&org)?)
+    .bind(now())
+    .execute(&db)
+    .await?;
+    for i in 0..5 {
+        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,data) VALUES($1,$2,$3,$4,$5,'{}')")
+            .bind(&id)
+            .bind(format!("{id}:{i}"))
+            .bind(now() + i)
+            .bind(if i == 0 { "org.created" } else { "team.created" })
+            .bind(&owner)
+            .execute(&db)
+            .await?;
+    }
+    let read = async |token: String, query: String| -> anyhow::Result<(u16, Value)> {
+        let r = reqwest::Client::new()
+            .get(format!("{}/v1/orgs/{id}/logs?{query}", server.url))
+            .bearer_auth(token)
+            .send()
+            .await?;
+        Ok((r.status().as_u16(), r.json().await?))
+    };
+    let live = || format!("live:{owner}");
+    let ids = |page: &Value| -> Vec<i64> {
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_i64().unwrap())
+            .collect()
+    };
+    let (_, oldest) = read(live(), "limit=10".into()).await?;
+    let ascending = ids(&oldest);
+    assert_eq!(ascending.len(), 5);
+    assert!(ascending.is_sorted());
+    assert_eq!(oldest["has_more"], false);
+
+    let mut newest = Vec::new();
+    let mut before = String::new();
+    loop {
+        let (_, page) = read(live(), format!("order=desc&limit=2{before}")).await?;
+        newest.extend(ids(&page));
+        if page["has_more"] != true {
+            break;
+        }
+        before = format!("&before={}", page["next_cursor"]);
+    }
+    assert!(newest.iter().eq(ascending.iter().rev()));
+
+    let (_, page) = read(live(), format!("after={}&limit=2", ascending[1])).await?;
+    assert_eq!(ids(&page), ascending[2..4]);
+    assert_eq!(page["has_more"], true);
+    // A filter looks past the rows it drops: the only match is the oldest row.
+    let (_, page) = read(live(), "order=desc&limit=1&kind=org.".into()).await?;
+    assert_eq!(ids(&page), ascending[..1]);
+    // An inactive token is refused though the profile was read beside it.
+    let (status, refused) = read("ended".into(), String::new()).await?;
+    assert_eq!(
+        (status, &refused["error"]["code"]),
+        (401, &json!("invalid_access_token"))
+    );
+    Ok(())
+}

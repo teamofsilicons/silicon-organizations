@@ -72,7 +72,12 @@ export function useAction<T = unknown>(path: string) {
     },
     gcTime: 0,
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["people"] });
+      // The address book only changes through contacts, and every name on screen reads it.
+      void client.invalidateQueries({
+        queryKey: ["people"],
+        predicate: (query) =>
+          path.startsWith("/contacts") || query.queryKey[2] !== "saved",
+      });
       key.current = null;
       void client.invalidateQueries({ queryKey: ["org"] });
       void client.invalidateQueries({ queryKey: ["me"] });

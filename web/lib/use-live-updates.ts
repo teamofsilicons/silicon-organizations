@@ -23,13 +23,21 @@ export function useLiveUpdates(org: string | null, account: string | undefined) 
         await client.invalidateQueries({ queryKey: ["me"] });
       })();
     };
+    // Opening or returning to the page needs no extra read here: every new stream reconciles once it is ready.
     const visibility = () => {
-      stop?.(); stop = undefined;
+      stop?.();
+      stop = undefined;
       if (document.visibilityState === "hidden") return;
-      // Focus also refreshes data while the receiver is being opened.
-      refresh();
-      stop = startLiveStream({ org, account, refresh, closed,
-        accountChanged: () => { client.clear(); window.location.reload(); } });
+      stop = startLiveStream({
+        org,
+        account,
+        refresh,
+        closed,
+        accountChanged: () => {
+          client.clear();
+          window.location.reload();
+        },
+      });
     };
     visibility();
     document.addEventListener("visibilitychange", visibility);

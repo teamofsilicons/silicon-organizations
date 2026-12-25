@@ -108,8 +108,13 @@ async fn validate_token_replay(app: &App, response: &Value) -> ApiResult<()> {
     Ok(())
 }
 async fn me(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let a = actor(&app, &headers).await?;
-    let linked = app.app().organization_linked_accounts(&a.token).await?;
+    let token = bearer(&headers).unwrap_or_default();
+    let accounts = app.app();
+    // Read beside the sign-in check, whose refusal comes first.
+    let (a, linked) = tokio::try_join!(actor(&app, &headers), async {
+        Ok(accounts.organization_linked_accounts(&token).await)
+    })?;
+    let linked = linked?;
     let invited_ids: BTreeSet<String> = linked["invitation_ids"]
         .as_array()
         .cloned()
@@ -1168,10 +1173,12 @@ async fn logs(
     {
         return Err(DomainError::forbidden("You cannot view this team's logs.").into());
     }
-    let after = q
-        .get("after")
+    // Oldest first from `after`, or newest first from `before` with `order=desc`.
+    let newest_first = q.get("order").is_some_and(|s| s == "desc");
+    let from = q
+        .get(if newest_first { "before" } else { "after" })
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0);
+        .unwrap_or(if newest_first { i64::MAX } else { 0 });
     let limit = q
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
@@ -1186,9 +1193,29 @@ async fn logs(
         }
     }
     let exporting = q.get("format").is_some_and(|s| s == "csv");
-    let rows=sqlx::query("SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3").bind(&org_id).bind(after).bind(if exporting{i64::MAX}else{10001}).fetch_all(&app.db).await?;
+    // Rows are narrowed below, so a narrowed read looks further than one page.
+    let narrowed = !c.admin
+        || ["member", "team", "app", "kind", "from", "to"]
+            .iter()
+            .any(|k| q.contains_key(*k));
+    let rows = sqlx::query(if newest_first {
+        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3"
+    } else {
+        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3"
+    })
+    .bind(&org_id)
+    .bind(from)
+    .bind(if exporting {
+        i64::MAX
+    } else if narrowed {
+        10001
+    } else {
+        limit
+    })
+    .fetch_all(&app.db)
+    .await?;
     let mut events = Vec::new();
-    let mut cursor = after;
+    let mut cursor = from;
     for r in rows {
         cursor = r.get("id");
         let hidden: Option<String> = r.get("hidden_from");
@@ -1277,9 +1304,11 @@ async fn logs(
         )
             .into_response())
     } else {
-        let has_more: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)",
-        )
+        let has_more: bool = sqlx::query_scalar(if newest_first {
+            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id<$2)"
+        } else {
+            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)"
+        })
         .bind(&org_id)
         .bind(cursor)
         .fetch_one(&app.db)

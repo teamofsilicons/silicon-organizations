@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import { emptySettings } from "../lib/types";
+import { signIn } from "./fixture-session";
 
 const base = process.env.SCREENS_BASE || "http://localhost:8661";
 const owner = {
@@ -90,6 +91,7 @@ async function main() {
     viewport: { width: 390, height: 844 },
     reducedMotion: "reduce",
   });
+  await signIn(context, base);
   const page = await context.newPage();
   const actions: Record<string, unknown>[] = [];
   try {
@@ -198,13 +200,10 @@ async function main() {
     await dialog.getByRole("button", { name: "I saved the STK" }).click();
     await dialog.waitFor({ state: "hidden" });
 
-    await page
-      .getByRole("listitem")
-      .filter({ hasText: "Existing Silicon" })
-      .getByRole("button", { name: "Manage" })
-      .click();
+    await page.getByRole("link", { name: /Existing Silicon/ }).click();
+    const rotate = page.getByRole("button", { name: "Rotate Silicon STK" });
+    await rotate.click();
     dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
     await dialog
       .getByText(/current STK will stop working immediately/)
       .waitFor();
@@ -215,7 +214,7 @@ async function main() {
     );
     await dialog.getByRole("button", { name: "Keep current STK" }).click();
     assert.equal(actions.length, 1);
-    await dialog.getByRole("button", { name: "Rotate Silicon STK" }).click();
+    await rotate.click();
     await dialog
       .getByRole("button", { name: "Rotate and show new STK" })
       .click();
@@ -234,8 +233,8 @@ async function main() {
       ),
       false,
     );
-    await dialog.getByRole("button", { name: "Close dialog" }).click();
     await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("link", { name: "Members", exact: true }).click();
     await page.setViewportSize({ width: 320, height: 480 });
     await page
       .getByRole("button", { name: "Invite Carbon", exact: true })

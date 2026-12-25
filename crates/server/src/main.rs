@@ -193,7 +193,13 @@ async fn verified_account(app: &App, token: &str) -> ApiResult<Account> {
             "Refresh the app token through your original sign-in.",
         )
     };
-    let live = app.app().introspect(token).await.map_err(|_| {
+    // Asked together, judged in order: the profile counts only once the token is known to be live.
+    let accounts = app.app();
+    let (live, profile) = tokio::join!(
+        accounts.introspect(token),
+        accounts.organization_actor(token)
+    );
+    let live = live.map_err(|_| {
         DomainError::new(
             503,
             "accounts_unavailable",
@@ -208,7 +214,7 @@ async fn verified_account(app: &App, token: &str) -> ApiResult<Account> {
     {
         return Err(invalid().into());
     }
-    let account = parse_account(&app.app().organization_actor(token).await?)?;
+    let account = parse_account(&profile?)?;
     if live.sub.as_deref() != Some(&account.uuid) {
         return Err(invalid().into());
     }

@@ -1,0 +1,32 @@
+/* The docs: the public bar, the list of pages, then one column of reading text in Silicon UI's type roles. */
+.page { background: var(--surface); min-height: 100dvh; }
+.body { display: grid; max-width: 1120px; grid-template-columns: 200px minmax(0, 1fr); align-items: start; gap: var(--space-12); margin-inline: auto; padding: var(--space-10) var(--gutter) var(--page-end); }
+.nav { position: sticky; top: 96px; display: grid; gap: 1px; }
+.nav a { --sq-r: var(--radius-control); --sq-fill: transparent; padding: 6px 10px; background: var(--sq-fill); color: var(--text-secondary); font: var(--small); text-decoration: none; }
+.nav a::first-letter { text-transform: uppercase; }
+.nav a:is(:hover, [aria-current="page"]) { --sq-fill: var(--surface-muted); color: var(--foreground); }
+
+.prose { max-width: 47rem; min-width: 0; font: var(--body); line-height: 1.65; overflow-wrap: break-word; }
+.prose > * + * { margin-top: var(--space-section); }
+.prose h1 { font: var(--h1); font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem); letter-spacing: -.03em; line-height: 1.08; }
+.prose h2 { margin-top: var(--space-12); font: var(--h1); letter-spacing: var(--h1-tracking); }
+.prose h3 { margin-top: var(--space-8); font: var(--h2); letter-spacing: var(--h2-tracking); }
+.prose :is(h1, h2, h3, h4) { scroll-margin-top: 96px; }
+.prose :is(ul, ol) { padding-left: 1.375rem; }
+.prose li + li { margin-top: .4rem; }
+.prose li::marker { color: var(--text-muted); }
+.prose code { padding: .1em .36em; border-radius: 6px; background: var(--surface-muted); overflow-wrap: anywhere; }
+.prose pre { padding: var(--space-inset); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-muted); line-height: 1.55; }
+.prose pre code { padding: 0; background: none; overflow-wrap: normal; }
+.prose blockquote { padding-left: 1rem; border-left: 2px solid var(--border-strong); color: var(--text-secondary); }
+.table { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-container); }
+.table table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.table :is(th, td) { min-width: 6rem; padding: .6rem .875rem; text-align: left; vertical-align: top; }
+.table th { background: var(--surface-muted); color: var(--text-secondary); font-weight: 500; }
+.table td { border-top: 1px solid var(--border-subtle); }
+
+@media (max-width: 800px) {
+  .body { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); padding-top: var(--space-8); }
+  .nav { position: static; display: flex; gap: var(--space-tight); overflow-x: auto; }
+  .nav a { flex: none; white-space: nowrap; }
+}

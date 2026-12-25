@@ -2,6 +2,7 @@
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { signIn } from "./fixture-session";
 const base = process.env.SCREENS_BASE || "http://localhost:8661";
 async function main() {
   await mkdir(".screens", { recursive: true });
@@ -19,6 +20,7 @@ async function main() {
         viewport: { width, height },
         colorScheme: "light",
       });
+      await signIn(context, base);
       const page = await context.newPage();
       await page.route("**/api/orgs/**", async (route) => {
         const path = new URL(route.request().url()).pathname;
@@ -64,10 +66,10 @@ async function main() {
         );
         const separated = await dialog.evaluate((el) => {
           const content = el
-            .querySelector('[class*="scrollContent"]')!
+            .querySelector('form > [class*="content"]')!
             .getBoundingClientRect();
           const footer = el
-            .querySelector('[class*="scrollContent"]')!
+            .querySelector('form > [class*="content"]')!
             .parentElement!.lastElementChild!.getBoundingClientRect();
           return content.bottom <= footer.top + 1;
         });
@@ -91,7 +93,7 @@ async function main() {
           .evaluate((el) => {
             const b = el.getBoundingClientRect();
             const c = el
-              .closest('[class*="scrollContent"]')!
+              .closest('form > [class*="content"]')!
               .getBoundingClientRect();
             return b.top >= c.top - 1 && b.bottom <= c.bottom + 1;
           }),
@@ -125,7 +127,7 @@ async function main() {
         }),
       ).toBeFocused();
       await visible("Create organization");
-      const content = dialog.locator('[class*="scrollContent"]');
+      const content = dialog.locator('form > [class*="content"]');
       await content.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       assert(
         await content.evaluate((el) => {

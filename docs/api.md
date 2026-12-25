@@ -27,7 +27,7 @@ ordinary routes below require an Organizations token.
 | `GET /v1/invites/{invite}` | Invitation acceptance context. |
 | `POST /v1/invites/{invite}/accept` | Accept with signed-in identity or Accounts invitation proof. |
 | `POST /v1/invites/{invite}/decline` | Decline an invitation addressed to the proven recipient. |
-| `GET /v1/orgs/{org_id}/logs` | Authorized events filtered by member, team, app, kind, from/to. |
+| `GET /v1/orgs/{org_id}/logs` | Authorized events filtered by member, team, app, kind, from/to. Oldest first from `after`; with `order=desc`, newest first from `before`. Pass `next_cursor` back while `has_more` is true. |
 | `GET /v1/apps?q=…` | App catalog suggestions. |
 | `POST /v1/reports` | Queue `{message, pr?}` to the three report recipients. |
 
