@@ -1,0 +1,86 @@
+{
+  "verified_at_utc": "2026-11-18T01:09:06+00:00",
+  "application": "silicon-organizations",
+  "production": {
+    "revision": "b28804b64b9e95e8b0c2e216d731fd915b37cefd",
+    "previous_production_base": "cd50cebfc69f455c08f3fd8171ebf40a075d3421",
+    "accounts_client_revision": "c985cdda45633672b0ff6eb844d3fa6a373b11f4",
+    "package_workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/44212237242",
+    "archive_sha256": "ab2ee6c4479a381e36e8076f17322286e2532e5bbe1e27bd79925c8a4ba8c6db",
+    "running_api_sha256": "f4aae63430d46e41c659f23382e1ed2e66c5a04fba6a00de8b8ce7500c7d9669",
+    "services": {
+      "organizations-api": "active",
+      "organizations-web": "active",
+      "organizations-caddy": "active",
+      "organizations-backup.timer": "active"
+    },
+    "backup_restore_verified": true,
+    "browser_session_configuration_preserved": true,
+    "health_and_readiness": "passed",
+    "api_guide": "https://organizations.teamofsilicons.com/docs/interfaces",
+    "openapi": "https://organizations.teamofsilicons.com/v1/openapi.json",
+    "public_app_listing": "https://apps.teamofsilicons.com/apps/silicon-organizations",
+    "public_listing_links_to_guide": true,
+    "catalog_api": "https://apps.teamofsilicons.com/v1/apps/silicon-organizations",
+    "contract": {
+      "paths": 27,
+      "operations": 31,
+      "management_actions": 28
+    },
+    "authentication": {
+      "account": "si:saket-agents",
+      "workspace": true,
+      "account_scoped_contacts": true,
+      "carbon_and_silicon_profile_lookup": true,
+      "silicon_has_photo": true,
+      "carbon_has_photo": true,
+      "cross_origin_browser": true,
+      "carbon_and_silicon_photos_rendered": true,
+      "refresh_token_rejected": true,
+      "contact_connection_restored": true,
+      "ended_session_rejected": true
+    },
+    "briefcase_shared_file_filters": {
+      "saved": true,
+      "unsaved": true,
+      "minimum_trust": true,
+      "sharer": true,
+      "account_connection_restored": true,
+      "separate_audiences_verified": true
+    }
+  },
+  "automated_checks": {
+    "rust_workspace_tests_passed": 38,
+    "additional_live_ting_tls_receiver_test_passed": true,
+    "frontend_unit_tests_passed": 9,
+    "lint_typecheck_and_web_production_build": "passed",
+    "deployment_installer_tests_passed": 4,
+    "openapi_31_validation": "passed",
+    "sampled_real_responses_validated_against_openapi_schemas": 11
+  },
+  "isolated_end_to_end": {
+    "services": [
+      "Silicon Accounts",
+      "Silicon Organizations",
+      "Silicon Contacts",
+      "Silicon Ting",
+      "PostgreSQL",
+      "Organizations web app"
+    ],
+    "authentication": "Hosted public Interface flow with PKCE and per-app access tokens, including work-account selection and revocation",
+    "management_actions": 28,
+    "verified": [
+      "Organization creation and recovery, logo upload, org identity, role isolation and publishing grants",
+      "Carbon invite, retry, resend, cancel, acceptance and decline, including private history in each direction",
+      "Silicon creation, renaming, profile editing, credential rotation and private linking to a personal Silicon",
+      "Teams, admin roles, owner offers and decisions, vote casting and cancellation, membership removal and leaving",
+      "Filtered activity export and report queuing to local delivery",
+      "Fuzzy matching, outgoing/incoming weights, recency tie-breaking, contact trust and eligibility before pagination",
+      "Connected canonical contact saves, private owner-only PNGs, saved-email lookup and preservation of unrelated contact fields",
+      "Real desktop and mobile browser selection, keyboard navigation, invitation review photos, editing contacts and filtered Briefcase links",
+      "Standalone browser cross-origin authenticated requests without cookies",
+      "Ting-backed event streams deliver ready and refresh events and close on Interface revocation"
+    ]
+  },
+  "production_invites_or_role_changes_sent": false
+}
