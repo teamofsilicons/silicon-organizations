@@ -12,7 +12,21 @@ The Carbon-maintained [product contract](understanding/UNDERSTANDING.md) defines
 - [Local development](docs/development.md)
 - [Implementation boundaries](docs/implementation-plan.md)
 
-The Rust workspace contains the domain model, PostgreSQL API, stateless client and CLI. `web/` contains the Silicon UI management site. The command and Accounts app ID are both `silicon-organizations`.
+## Folders
+
+| Folder | What it is |
+| --- | --- |
+| [`crates/server`](crates/server/README.md) | The backend: the API, its database and background work |
+| [`crates/core`](crates/core/README.md) | The rules of an organization, without network or database |
+| [`crates/client`](crates/client/README.md) | The Rust client |
+| [`crates/cli`](crates/cli/README.md) | The `silicon-organizations` command |
+| [`crates/publishing`](crates/publishing/README.md) | Publishing rules shared with Accounts, Apps, Interfaces and Cells |
+| [`web`](web/README.md) | The site |
+| [`deploy`](deploy/README.md) | Releases and the production server |
+
+When you change code in a folder, update its README and its "Last updated" date.
+
+The command and the Accounts app ID are both `silicon-organizations`.
 
 Build with `cargo build --workspace`. See the development guide for the isolated Accounts/PostgreSQL/Ting environment and the checks required before claiming release readiness. Local data, service credentials, sessions and raw logs remain under ignored `.dev/`.
 
