@@ -27,7 +27,7 @@ import {
   Section,
   styles,
   Tile,
-  When,
+  Expiry,
 } from "./parts";
 import { useKnown } from "./people";
 
@@ -176,8 +176,8 @@ export function Members({
                 }
                 detail={
                   <>
-                    c:{invite.handle}.{org} · Expires{" "}
-                    <When value={invite.expires_at} />
+                    c:{invite.handle}.{org} ·{" "}
+                    <Expiry value={invite.expires_at} />
                   </>
                 }
               >

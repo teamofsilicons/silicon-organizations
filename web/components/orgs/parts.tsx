@@ -222,6 +222,20 @@ export function When({ value }: { value: number | string | undefined }) {
   );
 }
 
+/** “Expires …”, or “Expired …” once that time has passed. */
+export function Expiry({ value }: { value: number }) {
+  return (
+    <>
+      {useSyncExternalStore(
+        never,
+        () =>
+          `${value * 1000 > Date.now() ? "Expires" : "Expired"} ${date(value)}`,
+        () => "…",
+      )}
+    </>
+  );
+}
+
 export function TeamPicker({
   teams,
   value,

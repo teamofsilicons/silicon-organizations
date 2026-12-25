@@ -4,6 +4,7 @@ import { byDay, eventName } from "../lib/activity";
 
 test("events are named in words", () => {
   assert.equal(eventName("invite.sent"), "Invite sent");
+  assert.equal(eventName("account.signin"), "Signed in");
   assert.equal(eventName("silicon.stk_rotated"), "Silicon STK rotated");
 });
 test("events are grouped by local day, in the order they came", () => {

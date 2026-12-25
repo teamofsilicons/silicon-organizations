@@ -19,7 +19,7 @@ import {
   Section,
   styles,
   Tile,
-  When,
+  Expiry,
 } from "./parts";
 import { MemberPicker, useKnown } from "./people";
 
@@ -377,8 +377,8 @@ function VoteRow({
         {vote.also_remove
           ? "Also remove from the org"
           : "Keep as an org member"}{" "}
-        · {yes} of {needed} yes votes needed · Expires{" "}
-        <When value={vote.expires_at} />
+        · {yes} of {needed} yes votes needed ·{" "}
+        <Expiry value={vote.expires_at} />
       </p>
       <p className={styles.help}>
         {eligible

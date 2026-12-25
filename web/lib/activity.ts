@@ -1,5 +1,8 @@
 const names: Record<string, string> = {
+  "account.signin": "Signed in",
+  "account.work_created": "Work account created",
   "id.changed": "Work ID changed",
+  "oauth.token_revoked": "App token revoked",
   "org.publishing_policy_updated": "Publishing policy updated",
   "policy.member_changed": "Member app access changed",
   "policy.org_changed": "Organization app access changed",

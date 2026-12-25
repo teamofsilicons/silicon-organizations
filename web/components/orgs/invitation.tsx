@@ -9,7 +9,7 @@ import {
   Alert,
   Button,
   ButtonLink,
-  date,
+  Expiry,
   OrgMark,
   Problem,
   styles,
@@ -133,7 +133,7 @@ export function Invitation({ id, outcome }: { id: string; outcome?: string }) {
               </div>
             )}
             <p className={styles.help}>
-              Invitation {data.status} · Expires {date(data.expires_at)}
+              Invitation {data.status} · <Expiry value={data.expires_at} />
             </p>
           </>
         ) : null}
