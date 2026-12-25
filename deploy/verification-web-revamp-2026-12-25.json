@@ -1,0 +1,39 @@
+{
+  "released_at_utc": "2026-12-25T02:48:02Z",
+  "public_url": "https://organizations.teamofsilicons.com",
+  "organizations_source_revision": "0c9780e460387c80840d44836dc1e43f885ae52a",
+  "accounts_client_revision": "9cce3f446bf98160d2ffb6329b640312dc45f52e",
+  "source_branch": "claude/web-revamp",
+  "production_build": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/51710981097",
+  "artifact_draft_tag": "production-build-51710981097-1",
+  "archive_sha256": "71cc252ce4d25958300ad8ae315a50cb946d013babc8fa40a0934a531f417c81",
+  "api_sha256": "448db1cfb42a0e481aa190e9301abc4cbf02431900453149c69d4ebbf0a27d45",
+  "install_command": "88fc4802-e665-4d89-994c-bf30521792f4",
+  "previous_release": "ce3a3273f9970d482fb35cad28328b9af85827ab",
+  "last_release_before_the_revamp": "16fcf25ce2e80703ba8de6dfa9bab3295041b43b",
+  "database_migrations_added": false,
+  "backup": "20261225T024802Z.dump",
+  "checks": {
+    "rust": "server and core tests against PostgreSQL 16, including the newest-first log; the optional external Ting TLS test was not run",
+    "web": "lint, types, 11 unit tests, production build, six browser scripts and 36 screenshots at 1440 and 390 pixels",
+    "local_end_to_end": "site and API with PostgreSQL and a stand-in for Accounts: team creation, rename, log paging, filter, CSV, plain-member view, ended session",
+    "production": "signed-in read of every section, log paging, live event stream, signed-out landing on desktop and phone, sign-in redirect; no production data changed"
+  },
+  "from_india_ms": {
+    "signed_in_first_byte": {
+      "before": 2198,
+      "after": [
+        281,
+        385
+      ]
+    },
+    "activity_log": {
+      "before": [
+        750,
+        766,
+        524
+      ],
+      "after_median": 243
+    }
+  }
+}
