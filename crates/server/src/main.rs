@@ -690,10 +690,43 @@ async fn database(connections: u32) -> anyhow::Result<PgPool> {
         "ORGANIZATIONS_DATABASE_URL",
         "postgres://postgres@127.0.0.1:5548/organizations",
     );
-    Ok(sqlx::postgres::PgPoolOptions::new()
+    sqlx::postgres::PgPoolOptions::new()
         .max_connections(connections)
         .connect(&url)
-        .await?)
+        .await
+        .map_err(|e| unreadable_certificate(&url).unwrap_or_else(|| e.into()))
+}
+/// The database library only says “No such file”. This says which one, and nothing else of the
+/// address, which can hold a password.
+fn unreadable_certificate(database: &str) -> Option<anyhow::Error> {
+    let database = reqwest::Url::parse(database).ok()?;
+    let (_, path) = database
+        .query_pairs()
+        .filter(|(name, _)| matches!(&**name, "sslrootcert" | "ssl-root-cert" | "ssl-ca"))
+        .last()?;
+    let error = std::fs::read(&*path).err()?;
+    Some(anyhow::anyhow!(
+        "The certificate file of the database cannot be read: {path} ({error}). “sslrootcert” in ORGANIZATIONS_DATABASE_URL names it."
+    ))
+}
+#[cfg(test)]
+#[test]
+fn a_missing_certificate_file_is_named_without_the_rest_of_the_address() {
+    let named = |file: &str| {
+        unreadable_certificate(&format!(
+            "postgres://somebody:hidden@database.example/organizations?sslmode=verify-full{file}"
+        ))
+        .map(|e| e.to_string())
+    };
+    let said = named("&sslrootcert=/nowhere/rds.pem").unwrap();
+    assert!(said.contains("certificate file of the database"), "{said}");
+    assert!(said.contains("/nowhere/rds.pem"), "{said}");
+    for private in ["somebody", "hidden", "database.example"] {
+        assert!(!said.contains(private), "{said}");
+    }
+    assert_eq!(named(""), None);
+    let readable = concat!("&sslrootcert=", env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    assert_eq!(named(readable), None);
 }
 /// Brings the database up to date. It leaves changes of a newer version alone, so that an older
 /// version can still be started.
