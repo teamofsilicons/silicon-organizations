@@ -42,7 +42,16 @@ class InstallTest(unittest.TestCase):
                 installer.main()
             config = (root / 'etc/organizations-caddy/Caddyfile').read_text()
             self.assertIn('@api path /v1/* /healthz /readyz', config)
-            self.assertIn('reverse_proxy 127.0.0.1:8661', config)
+            self.assertIn('\nbackend.organizations.teamofsilicons.com {\n', config)
+            self.assertEqual(config.count('reverse_proxy'), 1)
+            self.assertFalse((root / 'etc/organizations/web.env').exists())
+            self.assertIn(('systemctl', 'disable', '--now', 'organizations-web'), commands)
+            unit = (root / 'etc/systemd/system/organizations-api.service').read_text()
+            self.assertIn('User=organizations\n', unit)
+            self.assertIn('ExecStart=/opt/organizations/current/bin/organizations-api\n', unit)
+            env = (root / 'etc/organizations/api.env').read_text()
+            for name in ('SILICON_ORGANIZATIONS_URL', 'SILICON_ORGANIZATIONS_BACKEND_URL', 'SILICON_ACCOUNTS_BACKEND_URL'):
+                self.assertIn(name + '=', env)
             self.assertIn('match header Content-Type application/json*', config)
             self.assertIn('OnCalendar=hourly', (root / 'etc/systemd/system/organizations-backup.timer').read_text())
             self.assertEqual((root / 'etc/organizations/api.env').stat().st_mode & 0o777, 0o600)
@@ -105,7 +114,7 @@ class InstallTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'setup failed'):
                     installer.main()
             self.assertEqual((root / 'opt/organizations/current').resolve(), (root / 'opt/organizations/releases' / revision).resolve())
-            self.assertIn(('systemctl', 'stop', 'organizations-api', 'organizations-web', 'organizations-caddy'), commands)
+            self.assertIn(('systemctl', 'stop', 'organizations-api', 'organizations-caddy'), commands)
 
     def test_concurrent_installer_fails_before_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:

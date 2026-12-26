@@ -56,8 +56,9 @@ def accounts_env():
             "FAKE_APPS_PORT": "8653", "MOCK_IRIS_PORT": "8654",
             "DEVELOPER_PORT": "8655", "APPS_API_PORT": "8656",
             "ACCOUNTS_PUBLIC_URL": "http://localhost:8650",
-            "ACCOUNTS_ORGANIZATIONS_URL": "http://localhost:8661",
-            "ACCOUNTS_TING_URL": "http://localhost:8662",
+            "SILICON_ORGANIZATIONS_URL": "http://localhost:8661",
+            "SILICON_ORGANIZATIONS_BACKEND_URL": "http://localhost:8660",
+            "SILICON_TING_BACKEND_URL": "http://localhost:8662",
             "NEXT_TELEMETRY_DISABLED": "1"}
 
 
@@ -145,9 +146,10 @@ def start_api():
     cfg = config()
     env = {**os.environ, "ORGANIZATIONS_BIND": "127.0.0.1:8660",
         "ORGANIZATIONS_DATABASE_URL": "postgres://postgres@127.0.0.1:5548/organizations",
-        "ORGANIZATIONS_ACCOUNTS_URL": "http://localhost:8650",
+        "SILICON_ACCOUNTS_BACKEND_URL": "http://localhost:8650",
         "ORGANIZATIONS_APP_SECRET": cfg["organizations_secret"],
-        "ORGANIZATIONS_PUBLIC_URL": "http://localhost:8661", "ORGANIZATIONS_TING_URL": "http://localhost:8662",
+        "SILICON_ORGANIZATIONS_URL": "http://localhost:8661", "SILICON_TING_BACKEND_URL": "http://localhost:8662",
+        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://localhost:8660",
         "ORGANIZATIONS_SESSION_KEY": cfg["organizations_session_key"], "ORGANIZATIONS_DELIVERY": "live"}
     launch("organizations-api", [ROOT / "target/debug/organizations-api"], env, ROOT, "http://localhost:8660/healthz")
 
@@ -155,9 +157,9 @@ def start_api():
 def start_web():
     cfg = config()
     env = {**os.environ, "PORT": "8661", "NEXT_TELEMETRY_DISABLED": "1",
-        "ACCOUNTS_PUBLIC_URL": "http://localhost:8650",
-        "ORGANIZATIONS_PUBLIC_URL": "http://localhost:8661",
-        "ORGANIZATIONS_API_URL": "http://127.0.0.1:8660",
+        "SILICON_ACCOUNTS_BACKEND_URL": "http://localhost:8650",
+        "SILICON_ORGANIZATIONS_URL": "http://localhost:8661",
+        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://127.0.0.1:8660",
         "ORGANIZATIONS_SESSION_KEY": cfg["web_session_secret"],
         "ORGANIZATIONS_SESSION_DIR": str(DEV / "web-sessions")}
     launch("organizations-web", ["pnpm", "dev"], env, ROOT / "web", "http://localhost:8661")

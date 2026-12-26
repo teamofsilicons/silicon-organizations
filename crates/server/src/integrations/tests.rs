@@ -28,6 +28,8 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
             .build()?,
         config: Arc::new(Config {
             contacts_url: reqwest::Url::parse(&accounts_url)?,
+            accounts_pages: Default::default(),
+            backend_url: "http://127.0.0.1:8660".into(),
             accounts_url,
             app_secret: "sa_app_local_test".into(),
             public_url: "http://127.0.0.1".into(),
@@ -45,7 +47,10 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
         live_changes: tokio::sync::broadcast::channel(16).0,
         live_slots: Arc::new(tokio::sync::Semaphore::new(8)),
     };
-    let router = routes().merge(api::routes()).with_state(app.clone());
+    let router = routes()
+        .merge(api::routes())
+        .merge(live::routes())
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     let api_task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -652,6 +657,209 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     Ok(())
 }
 
+/// Accounts answers for the token "live:<uuid>" and calls every other one inactive.
+fn live_accounts() -> Router {
+    Router::new()
+        .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
+            let uuid = body.strip_prefix("token=live%3A").map(str::to_owned);
+            Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
+        }))
+        .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
+            let uuid = body["access_token"].as_str().unwrap().trim_start_matches("live:").to_owned();
+            Json(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Owner"}))
+        }))
+}
+async fn insert_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
+    )
+    .bind(&org.org_id)
+    .bind(serde_json::to_value(org)?)
+    .bind(now())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_service_address_moves_saved_logo_links_and_keeps_the_pictures() -> anyhow::Result<()>
+{
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let received = sent.clone();
+    let accounts = Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+        let body = serde_json::from_str(&body).unwrap_or(Value::Null);
+        received.lock().unwrap().push((uri.path().into(), body));
+        async { Json(json!({})) }
+    });
+    let server = serve(db.clone(), accounts).await?;
+    let saved = |org: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, i64)>(
+                "SELECT state->>'logo_url',(state->>'version')::bigint FROM organizations WHERE org_id=$1",
+            )
+            .bind(org)
+            .fetch_one(&db)
+            .await
+        }
+    };
+    let external = "https://images.example/logos/ours.png";
+    let mut moved = Vec::new();
+    for before in [
+        "https://organizations.teamofsilicons.com/api/orgs/logos/",
+        "https://an-earlier-address.example/v1/logos/",
+        "",
+    ] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let org_id = format!("logo-{}", &id[..8]);
+        let link = if before.is_empty() {
+            external.to_owned()
+        } else {
+            format!("{before}{id}")
+        };
+        let org = Organization::new(org_id.clone(), "Example".into(), Some(link), now());
+        insert_org(&db, &org).await?;
+        sqlx::query("INSERT INTO organization_logos(id,uploader_uuid,org_id,content_type,image_bytes,width,height,created_at) VALUES($1,'test',$2,'image/png','x',1,1,$3)")
+            .bind(&id).bind(&org_id).bind(now()).execute(&db).await?;
+        moved.push((org_id, id, org.version, before.is_empty()));
+    }
+    for _ in 0..2 {
+        logos::readdress(&server.app)
+            .await
+            .unwrap_or_else(|e| panic!("{:?}", e.0));
+    }
+    for (org_id, id, version, outside) in moved {
+        let (link, now_at) = saved(org_id.clone()).await?;
+        if outside {
+            assert_eq!((link.as_deref(), now_at), (Some(external), version));
+            continue;
+        }
+        let link = link.unwrap();
+        assert_eq!(link, format!("http://127.0.0.1:8660/v1/logos/{id}"));
+        assert_eq!(now_at, version + 1, "the second run changes nothing");
+        // Saving the organization again keeps the picture, and Accounts gets the new link.
+        let mut tx = db.begin().await?;
+        let org = locked(&mut tx, &org_id)
+            .await
+            .unwrap_or_else(|e| panic!("{:?}", e.0));
+        logos::attach(&server.app, &mut tx, &org)
+            .await
+            .unwrap_or_else(|e| panic!("{:?}", e.0));
+        tx.commit().await?;
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_logos WHERE id=$1")
+            .bind(&id)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(kept, 1);
+        let key: String = sqlx::query_scalar(
+            "SELECT event_key FROM outbox WHERE org_id=$1 AND kind='projection' AND status='pending'",
+        )
+        .bind(&org_id)
+        .fetch_one(&db)
+        .await?;
+        worker::send(&server.app, Some(&org_id), "projection", &json!({}), &key)
+            .await
+            .unwrap_or_else(|e| panic!("{:?}", e.0));
+        let (path, body) = sent.lock().unwrap().pop().unwrap();
+        assert!(path.ends_with(&org_id), "{path}");
+        assert_eq!(
+            body,
+            json!({"name":"Example","logo_url":link,"version":version+2})
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ticket_opens_one_live_view_for_one_member_from_our_own_site() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let server = serve(db.clone(), live_accounts()).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let id = format!("live-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let mut org = Organization::new(id.clone(), "Live".into(), None, now());
+    org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
+    insert_org(&db, &org).await?;
+    let http = reqwest::Client::new();
+    let ask = async |token: Option<String>| -> anyhow::Result<(u16, Value)> {
+        let mut request = http.post(format!("{}/v1/orgs/{id}/events/tickets", server.url));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
+        Ok((response.status().as_u16(), response.json().await?))
+    };
+    let ticket = async || -> anyhow::Result<String> {
+        let (status, body) = ask(Some(format!("live:{owner}"))).await?;
+        assert_eq!(status, 201, "{body}");
+        let url = body["url"].as_str().unwrap();
+        let start = format!("http://127.0.0.1:8660/v1/orgs/{id}/events?ticket=");
+        let ticket = url.strip_prefix(&start).unwrap();
+        assert!(ticket.len() >= 43 && !url.contains(&owner));
+        Ok(ticket.into())
+    };
+    let open = async |org: &str, ticket: &str, origin: &str| -> anyhow::Result<(u16, Value)> {
+        let response = http
+            .get(format!(
+                "{}/v1/orgs/{org}/events?ticket={ticket}",
+                server.url
+            ))
+            .header("origin", origin)
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        Ok((
+            status,
+            response.json::<Value>().await?["error"]["code"].clone(),
+        ))
+    };
+    assert_eq!(ask(None).await?.0, 401);
+    assert_eq!(ask(Some("other".into())).await?.0, 401);
+    let stranger = ask(Some(format!("live:{}", uuid::Uuid::new_v4()))).await?.0;
+    assert!(matches!(stranger, 403 | 404), "{stranger}");
+
+    let site = server.app.config.public_url.clone();
+    let refused = (401, json!("invalid_ticket"));
+    let first = ticket().await?;
+    assert_eq!(
+        open(&id, &first, "https://elsewhere.example").await?,
+        refused
+    );
+    assert_eq!(open("another-org", &first, &site).await?, refused);
+    // Accepted: it gets as far as Ting, which this test does not run.
+    assert_eq!(open(&id, &first, &site).await?.0, 503);
+    assert_eq!(
+        open(&id, &first, &site).await?,
+        refused,
+        "a ticket works once"
+    );
+    let late = ticket().await?;
+    sqlx::query("UPDATE live_tickets SET expires_at=$1 WHERE org_id=$2")
+        .bind(now())
+        .bind(&id)
+        .execute(&db)
+        .await?;
+    assert_eq!(open(&id, &late, &site).await?, refused);
+    // The database never holds a usable ticket or a readable sign-in.
+    let fresh = ticket().await?;
+    let (digest, token): (Vec<u8>, String) =
+        sqlx::query_as("SELECT digest,token_cipher FROM live_tickets WHERE org_id=$1")
+            .bind(&id)
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(digest, Sha256::digest(&fresh).to_vec());
+    assert!(!token.contains(&owner));
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_log_reads_newest_first_and_still_oldest_first() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
@@ -660,17 +868,7 @@ async fn the_log_reads_newest_first_and_still_oldest_first() -> anyhow::Result<(
     let db = PgPool::connect(&database).await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
     let owner = uuid::Uuid::new_v4().to_string();
-    // Accounts answers for the token "live:<uuid>" and calls every other one inactive.
-    let accounts = Router::new()
-        .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
-            let uuid = body.strip_prefix("token=live%3A").map(str::to_owned);
-            Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
-        }))
-        .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
-            let uuid = body["access_token"].as_str().unwrap().trim_start_matches("live:").to_owned();
-            Json(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Owner"}))
-        }));
-    let server = serve(db.clone(), accounts).await?;
+    let server = serve(db.clone(), live_accounts()).await?;
     let id = format!("log-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let mut org = Organization::new(id.clone(), "Log".into(), None, now());
     org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);

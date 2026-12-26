@@ -15,6 +15,15 @@ Sign in to Silicon Accounts first. The pipe passes a single-use app token withou
 
 The CLI stores configuration and its session in `$SILICON_HOME/.organizations/`, or `~/.organizations/` when `SILICON_HOME` is unset. `--home /existing/directory` selects a separate home for a command. `config home /existing/directory` saves that choice. The destination must already be a directory. Use separate homes for separate automated identities.
 
+The CLI calls the hosted services unless told otherwise. A company that runs its own can set two addresses. Each is taken from the first of: the command-line flag, the environment variable, the saved setting, the default.
+
+| Service | Flag | Environment | Saved with |
+| --- | --- | --- | --- |
+| Organizations backend | `--organizations-backend-url` | `SILICON_ORGANIZATIONS_BACKEND_URL` | `config organizations-backend-url URL` |
+| Accounts backend | `--accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `config accounts-backend-url URL` |
+
+Addresses must use HTTPS, except on localhost. A saved sign-in is used only with the addresses that issued it, so sign in again after changing one.
+
 Keep a live view open with `silicon-organizations listen example --json`. It emits JSON lines containing `event` and `data`: `ready` identifies this view's Ting receiver; `refresh` means refetch the organization or logs through the ordinary authorized commands. It reconnects with a new receiver and refreshes the saved sign-in as needed. Ctrl-C closes this receiver. Personal accounts and another organization's work accounts cannot listen to this org. The web management view uses the same session flow automatically.
 
 ## Create an organization

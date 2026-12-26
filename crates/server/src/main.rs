@@ -37,8 +37,13 @@ pub struct App {
 }
 pub struct Config {
     pub accounts_url: String,
+    /// Where people sign in: set, or asked from the Accounts backend once.
+    pub accounts_pages: tokio::sync::OnceCell<String>,
     pub app_secret: String,
+    /// This service's pages, for links a person opens.
     pub public_url: String,
+    /// This service's own address, for links a program or an image tag loads.
+    pub backend_url: String,
     pub apps_url: String,
     pub contacts_url: reqwest::Url,
     pub ting_url: String,
@@ -414,9 +419,26 @@ async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
     ))
 }
 async fn meta(State(app): State<App>) -> Json<Value> {
+    let (pages, backend) = (&app.config.public_url, &app.config.backend_url);
+    let accounts_pages = accounts_pages(&app)
+        .await
+        .inspect_err(|e| tracing::warn!(error=%e,"the Accounts sign-in address is unknown"))
+        .ok();
     Json(
-        json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"interface_api_documentation_url":format!("{}/docs/interfaces",app.config.public_url),"openapi_url":format!("{}/v1/openapi.json",app.config.public_url),"telemetry":false}),
+        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/v1/openapi.json"),"telemetry":false}),
     )
+}
+/// A company that runs its own Accounts sets only its backend; the sign-in page is read from there.
+async fn accounts_pages(app: &App) -> anyhow::Result<&String> {
+    app.config
+        .accounts_pages
+        .get_or_try_init(|| async {
+            let found = app.accounts.oidc_discovery().await?;
+            let page = reqwest::Url::parse(&found.authorization_endpoint)?;
+            endpoints::address(&page.origin().ascii_serialization())
+                .map_err(|e| anyhow::anyhow!(e.message))
+        })
+        .await
 }
 fn configure_tls() {
     // Accounts/reqwest and Ting enable different rustls providers. WebSocket TLS
@@ -467,28 +489,38 @@ async fn main() -> anyhow::Result<()> {
             "ORGANIZATIONS_APP_SECRET must be the official Accounts app credential."
         ));
     }
+    let url = |endpoint: &endpoints::Endpoint, development: Option<&str>| {
+        let local = development.filter(|_| environment != "production");
+        endpoint
+            .resolve(None, local)
+            .map_err(|e| anyhow::anyhow!("{}: {}", endpoint.env, e.message))
+    };
+    let accounts_url = url(&endpoints::ACCOUNTS_BACKEND, None)?;
+    let accounts_pages = std::env::var(endpoints::ACCOUNTS.env).is_ok_and(|v| !v.trim().is_empty())
+        || accounts_url == endpoints::ACCOUNTS_BACKEND.default;
     let config = Config {
-        accounts_url: env(
-            "ORGANIZATIONS_ACCOUNTS_URL",
-            "https://accounts.teamofsilicons.com",
-        ),
+        accounts_pages: tokio::sync::OnceCell::new_with(if accounts_pages {
+            Some(url(&endpoints::ACCOUNTS, None)?)
+        } else {
+            None
+        }),
+        accounts_url,
         app_secret,
-        public_url: env("ORGANIZATIONS_PUBLIC_URL", "http://localhost:8661"),
-        contacts_url: contacts::origin(&env(
-            "ORGANIZATIONS_CONTACTS_URL",
-            "https://contacts.teamofsilicons.com",
-        ))?,
-        apps_url: env("ORGANIZATIONS_APPS_URL", "https://apps.teamofsilicons.com"),
-        ting_url: env(
-            "ORGANIZATIONS_TING_URL",
-            "https://backend.ting.teamofsilicons.com",
-        ),
+        public_url: url(&endpoints::ORGANIZATIONS, Some("http://localhost:8661"))?,
+        backend_url: url(
+            &endpoints::ORGANIZATIONS_BACKEND,
+            Some("http://localhost:8660"),
+        )?,
+        contacts_url: contacts::origin(&url(&endpoints::CONTACTS_BACKEND, None)?)?,
+        apps_url: url(&endpoints::APPS_BACKEND, None)?,
+        ting_url: url(&endpoints::TING_BACKEND, None)?,
         ting_app_id: env("ORGANIZATIONS_TING_APP_ID", "ting"),
         delivery: env("ORGANIZATIONS_DELIVERY", "live"),
         environment,
     };
     if config.environment == "production"
         && (!config.public_url.starts_with("https://")
+            || !config.backend_url.starts_with("https://")
             || !config.accounts_url.starts_with("https://")
             || config.delivery != "live")
     {
@@ -520,6 +552,9 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(|_| anyhow::anyhow!("Invalid key"))?,
         ),
     };
+    logos::readdress(&state)
+        .await
+        .map_err(|e| anyhow::anyhow!("Saved logo links: {}", e.0.message))?;
     let worker_state = state.clone();
     tokio::spawn(async move { worker::run(worker_state).await });
     tokio::spawn(live::listen_changes(state.clone()));

@@ -5,5 +5,6 @@ __pycache__/
 /web/node_modules/
 /web/.next*/
 /web/.screens/
+/web/.sessions/
 .env
 .DS_Store

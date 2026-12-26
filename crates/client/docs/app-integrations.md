@@ -8,7 +8,7 @@ permissions and app policy.
 
 ## HTTP API
 
-Call the Organizations origin with `Authorization: Bearer <app-access-token>`.
+Call `https://backend.organizations.teamofsilicons.com` with `Authorization: Bearer <app-access-token>`.
 Replace `{app}` with the exact Accounts app ID, such as `briefcase`, `write`,
 `calc`, `dm` or a registered third-party app ID.
 
@@ -97,8 +97,7 @@ app. The CLI bundles this guide at `silicon-organizations docs integrations`.
 ## Verification and rollout
 
 Deploy the Organizations API before deploying apps that call these routes.
-The existing `/v1/*` reverse-proxy mapping covers them. Each app still needs
-to call this integration and display the returned context in its own UI.
+Each app still needs to call this integration and display the returned context in its own UI.
 
 Run with a dedicated local test database:
 

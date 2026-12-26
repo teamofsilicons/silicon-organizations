@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Silicon Organizations: dedicated native API, standalone site, local PostgreSQL and HTTPS.",
+  "Description": "Silicon Organizations: dedicated native API, local PostgreSQL and HTTPS.",
   "Parameters": {
     "VpcId": {
       "Type": "AWS::EC2::VPC::Id"
@@ -312,7 +312,7 @@
       }
     },
     "BaseUrl": {
-      "Value": "https://organizations.teamofsilicons.com"
+      "Value": "https://backend.organizations.teamofsilicons.com"
     }
   }
 }

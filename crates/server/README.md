@@ -4,7 +4,7 @@ Last updated: 2026-12-26
 
 ## What this is
 
-The backend of Silicon Organizations, one program called `organizations-api`. It decides who belongs to which organization, who may do what, and which apps each member may open. Our site, the command line, the Rust client, other Silicon apps and standalone Interfaces call it.
+The backend of Silicon Organizations, one program called `organizations-api`, at `backend.organizations.teamofsilicons.com`. It serves no pages. It decides who belongs to which organization, who may do what, and which apps each member may open. Our site, the command line, the Rust client, other Silicon apps and standalone Interfaces call it.
 
 Accounts owns identities and sign-ins. This service never stores a password or creates an account by itself; it asks Accounts to.
 
@@ -23,8 +23,8 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | `src/integrations.rs` | The same organization data for other apps, with their own app tokens |
 | `src/people.rs`, `src/contacts.rs` | People suggestions, and the address book kept in Silicon Contacts |
 | `src/logos.rs` | Logo uploads: decoded, scaled and saved again as PNG |
-| `src/live.rs` | Live updates: a stream that says "something changed", never what |
-| `src/worker.rs` | Runs every two seconds: sends saved messages, reads Accounts events, ends old votes, removes unused logos |
+| `src/live.rs` | Live updates: a stream that says "something changed", never what. A browser opens it with a ticket that works once |
+| `src/worker.rs` | Runs every two seconds: sends saved messages and logo changes, reads Accounts events, ends old votes, removes unused logos |
 | `src/notifications.rs` | Names of the notification types sent through Ting |
 
 Every address and answer is in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. `/healthz` and `/readyz` say whether the service and its database work.
@@ -42,7 +42,7 @@ Without `ORGANIZATIONS_TEST_DATABASE_URL` the database tests pass without checki
 
 ## Settings and addresses
 
-They are read in `main()` in `src/main.rs`; examples are in [`.env.example`](../../.env.example).
+Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoints.rs). Settings are read in `main()` in `src/main.rs`; examples are in [`.env.example`](../../.env.example).
 
 | Setting | What it is |
 | --- | --- |
@@ -50,8 +50,10 @@ They are read in `main()` in `src/main.rs`; examples are in [`.env.example`](../
 | `ORGANIZATIONS_DATABASE_URL` | Its PostgreSQL database |
 | `ORGANIZATIONS_APP_SECRET` | Secret. This app's credential at Accounts |
 | `ORGANIZATIONS_SESSION_KEY` | Secret. Seals saved answers. Keep it across releases |
-| `ORGANIZATIONS_PUBLIC_URL` | The site's address, used in links |
-| `ORGANIZATIONS_ACCOUNTS_URL`, `ORGANIZATIONS_CONTACTS_URL`, `ORGANIZATIONS_APPS_URL`, `ORGANIZATIONS_TING_URL` | The services it calls |
+| `SILICON_ORGANIZATIONS_BACKEND_URL` | This service, as others see it |
+| `SILICON_ORGANIZATIONS_URL` | The site, used in links that people open |
+| `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_CONTACTS_BACKEND_URL`, `SILICON_APPS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` | The services it calls |
+| `SILICON_ACCOUNTS_URL` | Where people sign in. Without it, a company's own Accounts backend is asked |
 | `ORGANIZATIONS_TING_APP_ID` | Ting's app name at Accounts, normally `ting` |
 | `ORGANIZATIONS_ENVIRONMENT` | `production` demands HTTPS and live delivery |
 | `ORGANIZATIONS_DELIVERY` | `live`, or `local` to send no mail or notifications |
@@ -59,11 +61,12 @@ They are read in `main()` in `src/main.rs`; examples are in [`.env.example`](../
 
 ## Where data is kept
 
-PostgreSQL. The tables are in [`migrations/`](../../migrations), and the service applies new ones when it starts. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, and `organization_logos` holds the pictures.
+PostgreSQL. The tables are in [`migrations/`](../../migrations), and the service applies new ones when it starts. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, and `live_tickets` holds unused tickets for a few seconds.
 
 ## Things that surprise people
 
 - Some saved answers hold a Silicon's new key, so they are encrypted with `ORGANIZATIONS_SESSION_KEY`. A new key makes them unreadable.
 - A failed notification never undoes a change. It stays in `outbox` and is tried again.
 - Live updates stop after five minutes on purpose; the caller opens a new one.
-- A logo link that is not recognized as our own counts as another picture, and the old upload is deleted at the next save.
+- A logo is saved as a full link. When `SILICON_ORGANIZATIONS_BACKEND_URL` changes, the service rewrites those links as it starts, before it answers anyone, and sends the new ones to Accounts.
+- Any website may call the API, but never with cookies: standalone Interfaces call it from the browser with their own token.

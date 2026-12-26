@@ -23,6 +23,7 @@ ordinary routes below require an Organizations token.
 | `GET /v1/creations/status?key=…` | Check the current account's creation attempt after an uncertain response. |
 | `GET /v1/orgs/{org_id}` | Authorized org/member/team/invite/governance view and capabilities. |
 | `GET /v1/orgs/{org_id}/events` | Authenticated SSE stream backed by a dedicated Ting receiver. |
+| `POST /v1/orgs/{org_id}/events/tickets` | Address that opens one such stream from the Organizations site, once, within 30 seconds. |
 | `POST /v1/orgs/{org_id}/actions` | Public domain action with an `action` discriminator. |
 | `GET /v1/invites/{invite}` | Invitation acceptance context. |
 | `POST /v1/invites/{invite}/accept` | Accept with signed-in identity or Accounts invitation proof. |
@@ -44,7 +45,7 @@ use silicon_organizations_client::OrganizationsClient;
 use serde_json::json;
 
 # async fn example(token: &str) -> Result<(), Box<dyn std::error::Error>> {
-let client = OrganizationsClient::new("https://organizations.teamofsilicons.com")?
+let client = OrganizationsClient::new("https://backend.organizations.teamofsilicons.com")?
     .with_token(token);
 let organization = client.organization("example").await?;
 let logo = client.upload_logo(&std::fs::read("logo.png")?, "upload-logo-20261104").await?;
@@ -62,7 +63,7 @@ Store member UUIDs, not handles. Treat responses containing an STK or token as s
 
 ## Live receiver sessions
 
-Open `/v1/orgs/{org_id}/events` with the current work account's Organizations bearer token. The server creates and owns an anonymous Ting 0.4 receiver accepting only `silicon-organizations`; clients cannot bind an arbitrary receiver ID. No Accounts or Ting credentials are returned. The browser uses the same-origin streaming proxy with its HttpOnly Organizations cookie.
+Open `/v1/orgs/{org_id}/events` with the current work account's Organizations bearer token. The server creates and owns an anonymous Ting 0.4 receiver accepting only `silicon-organizations`; clients cannot bind an arbitrary receiver ID. No Accounts or Ting credentials are returned. The Organizations site keeps the bearer on its server, which asks for a ticket; the page then opens the returned address on this backend. A ticket opens one stream for one member and organization, works once and only from the site's own origin, and is stored as a digest beside a sealed token. Other clients send the bearer.
 
 The stream sends `ready` with `{session_id, account_uuid, org_id}`, then empty `refresh` events. Fetch the authorized org view and logs after every ready or refresh. These are coalescible hints with no replay guarantee, not an audit feed or delivery receipt. A receiver ID is a temporary address, never a credential. Durable lifecycle notifications continue to target accounts, respecting Ting subscriptions and delivery preferences.
 

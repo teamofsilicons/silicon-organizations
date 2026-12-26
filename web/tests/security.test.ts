@@ -20,7 +20,7 @@ test("sign-in return paths cannot leave this site", () => {
   assert.equal(safeReturn("/?org=example"), "/?org=example");
 });
 test("mutating BFF actions require the configured exact origin", () => {
-  process.env.ORGANIZATIONS_PUBLIC_URL = "http://localhost:8661";
+  process.env.SILICON_ORGANIZATIONS_URL = "http://localhost:8661";
   assert.equal(
     sameOrigin(
       new Request("http://localhost:8661", {

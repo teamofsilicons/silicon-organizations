@@ -1,6 +1,6 @@
 # Build an Interface with Silicon Organizations
 
-Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://organizations.teamofsilicons.com/v1`. [Download the OpenAPI contract](/v1/openapi.json).
+Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://backend.organizations.teamofsilicons.com/v1`. [Download the OpenAPI contract](https://backend.organizations.teamofsilicons.com/v1/openapi.json). `organizations.teamofsilicons.com` serves only the site, not the API.
 
 ## Sign in and select an account
 
@@ -9,7 +9,7 @@ Configure the Interface with the Organizations app ID and a registered callback 
 After Accounts sign-in, read `apps["silicon-organizations"].access_token`. Send it in the `Authorization: Bearer` header. A standalone browser can call the API with CORS and omitted cookies. An Interface backend can make the same requests.
 
 ```js
-const base = "https://organizations.teamofsilicons.com/v1";
+const base = "https://backend.organizations.teamofsilicons.com/v1";
 const token = session.apps["silicon-organizations"].access_token;
 const headers = { Authorization: `Bearer ${token}` };
 const response = await fetch(`${base}/me`, { headers, credentials: "omit" });
@@ -45,7 +45,7 @@ To create an organization, POST `{"org_id":"linden","name":"Linden Studio","hand
 ## Invite, find and recognize people
 
 1. Load `GET /people?kind=carbon&personal=true&limit=12` when the invite field opens. As the user types, add `q`. Fuzzy matching covers substrings, misspellings and transposed letters in names and IDs.
-2. Display each person’s `display_name`, `id` and `pfp_url`. Saved contact names and pictures take precedence. A relative photo path, such as `/v1/contacts/photos/{id}`, is private. Fetch it from the Organizations origin with the same bearer and render the returned PNG blob. Use `account_pfp_url` or initials if necessary.
+2. Display each person’s `display_name`, `id` and `pfp_url`. Saved contact names and pictures take precedence. A relative photo path, such as `/v1/contacts/photos/{id}`, is private. Fetch it from the origin of the API base with the same bearer and render the returned PNG blob. Use `account_pfp_url` or initials if necessary.
 3. Resolve a typed ID through `GET /people/resolve?id=c%3Aalex`. It accepts personal and work IDs, account UUIDs, and an exact email uniquely saved in the caller’s connected Contacts. Emails outside that address book can receive invitations without an account preview.
 4. POST the following body to `/orgs/linden/actions` with an `Idempotency-Key`. Use the current ID and UUID from the selection. A changed mapping returns 409. For an email invitation send the address as `target` and omit `target_uuid`.
 
@@ -75,7 +75,7 @@ Read `GET /contacts?q=alex&limit=25&offset=0`. To add a contact or change its na
 
 Open [Shared with me in Briefcase](https://briefcase.teamofsilicons.com/shared) with any combination of `from=ACCOUNT_UUID`, `contacts=saved|unsaved` and `min_trust=1…255`. The Organizations Contacts screen builds these links. Briefcase applies the filters to the active Briefcase account and offers its own contact connection. Select the matching personal or work account there.
 
-A standalone Interface can render files directly. Include the `briefcase` app in sign-in, take its app-specific access token, and call `GET https://api.briefcase.teamofsilicons.com/api/v1/shared?contacts=saved&min_trust=2` from your backend. Add `from`, filename/path search `q` and the returned `cursor` as needed. Match the Briefcase and Organizations account UUIDs when combining results. Briefcase checks file and live group permissions before returning rows. [Briefcase Interface API](https://docs.briefcase.teamofsilicons.com/interfaces/).
+A standalone Interface can render files directly. Include the `briefcase` app in sign-in, take its app-specific access token, and call `GET https://backend.briefcase.teamofsilicons.com/api/v1/shared?contacts=saved&min_trust=2` from your backend. Add `from`, filename/path search `q` and the returned `cursor` as needed. Match the Briefcase and Organizations account UUIDs when combining results. Briefcase checks file and live group permissions before returning rows. [Briefcase Interface API](https://docs.briefcase.teamofsilicons.com/interfaces/).
 
 ## Management actions
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { apiOrigin, publicOrigin, sameOrigin } from "@/lib/server/config";
+import { sameOrigin } from "@/lib/server/config";
+import { organizationsBackend, organizationsPages } from "@/lib/server/endpoints";
 import { accessToken, revokeSession } from "@/lib/server/session";
 export async function POST(request: Request) {
   if (!sameOrigin(request))
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
   try {
     const token = await accessToken();
     if (token) {
-      const response = await fetch(`${apiOrigin()}/v1/auth/logout`, {
+      const response = await fetch(`${organizationsBackend()}/v1/auth/logout`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
         );
     }
     await revokeSession();
-    return NextResponse.redirect(new URL("/", publicOrigin()), 303);
+    return NextResponse.redirect(new URL("/", organizationsPages()), 303);
   } catch {
     return Response.json(
       {

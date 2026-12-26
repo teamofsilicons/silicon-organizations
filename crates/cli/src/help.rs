@@ -14,7 +14,12 @@ fn enrich(cmd: Command, path: &str) -> Command {
         "listen" => "listen acme --json",
         "config" | "config show" => "config show",
         "config home" => "config home /absolute/existing/home",
-        "config url" => "config url https://organizations.teamofsilicons.com",
+        "config organizations-backend-url" => {
+            "config organizations-backend-url https://backend.organizations.example.com"
+        }
+        "config accounts-backend-url" => {
+            "config accounts-backend-url https://backend.accounts.example.com"
+        }
         "orgs" | "orgs list" => "orgs list --json",
         "orgs available" => "orgs available acme",
         "orgs show" => "orgs show acme",
@@ -74,7 +79,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
     };
     let context = match path.split(' ').next().unwrap_or("") {
         "login" | "accounts" | "logout" | "whoami" => {
-            "Get an Organizations-specific single-use token from Silicon Accounts. Use stdin for secrets. Sessions and refresh recovery are private to --home and bound to --url. Select a personal account to create an org, or the relevant work account to manage one."
+            "Get an Organizations-specific single-use token from Silicon Accounts. Use stdin for secrets. Sessions and refresh recovery are private to --home and bound to the two backend addresses that issued them. Select a personal account to create an org, or the relevant work account to manage one."
         }
         "config" => {
             "The home must already exist. Each home has its own private Organizations session and recovery journal. Changing the service URL requires a fresh sign-in; tokens are never forwarded to a different server."

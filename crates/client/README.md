@@ -31,7 +31,7 @@ python3 tests/check_bundled_docs.py
 
 ## Settings and addresses
 
-It reads no settings. `DEFAULT_URL` in `src/lib.rs` is the hosted address; the caller may pass another.
+It reads no settings by itself. `DEFAULT_URL` is the hosted backend, from the shared list in [`crates/core/src/endpoints.rs`](../core/src/endpoints.rs), which the client offers as `endpoints`. The caller may pass another address. It must be HTTPS, except on this computer.
 
 ## Where data is kept
 

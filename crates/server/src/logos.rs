@@ -24,13 +24,40 @@ fn problem(status: u16, code: &str, message: &str) -> ApiError {
     .into()
 }
 fn url_prefix(app: &App) -> String {
-    format!(
-        "{}/api/orgs/logos/",
-        app.config.public_url.trim_end_matches('/')
-    )
+    format!("{}/v1/logos/", app.config.backend_url)
 }
 fn canonical_url(app: &App, id: &str) -> String {
     url_prefix(app) + id
+}
+/// Saved links to uploaded logos follow this service's address, here and in Accounts' copy. This
+/// runs before any request is served: `attach` deletes an upload whose link it does not know.
+pub async fn readdress(app: &App) -> ApiResult<()> {
+    let moved: Vec<(String, String)> = sqlx::query_as(
+        "SELECT o.org_id,l.id FROM organizations o JOIN organization_logos l ON l.org_id=o.org_id WHERE o.state->>'logo_url' LIKE '%/logos/'||l.id AND o.state->>'logo_url'<>$1||l.id",
+    )
+    .bind(url_prefix(app))
+    .fetch_all(&app.db)
+    .await?;
+    for (org_id, id) in moved {
+        let mut tx = app.db.begin().await?;
+        let mut org = locked(&mut tx, &org_id).await?;
+        let url = canonical_url(app, &id);
+        // Another server may have done this one, or a member changed the logo, since the read.
+        if !org
+            .logo_url
+            .as_deref()
+            .is_some_and(|saved| saved != url && saved.ends_with(&id))
+        {
+            continue;
+        }
+        org.logo_url = Some(url);
+        org.version += 1;
+        save_org(&mut tx, &org).await?;
+        let key = format!("projection:{}", uuid::Uuid::new_v4());
+        enqueue(&mut tx, Some(&org_id), "projection", &key, json!({})).await?;
+        tx.commit().await?;
+    }
+    Ok(())
 }
 fn normalize(bytes: Vec<u8>, declared: &str) -> ApiResult<(Vec<u8>, u32, u32)> {
     let format = match declared
@@ -337,6 +364,7 @@ pub async fn prune(app: &App) -> ApiResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_decoded_raster_images_are_published_and_size_is_bounded() {
         assert!(normalize(b"<svg onload='alert(1)'/>".to_vec(), "image/svg+xml").is_err());

@@ -11,8 +11,6 @@ const label = (id: string) =>
   id === "index" ? "Overview" : id === "api" ? "API" : id.replaceAll("-", " ");
 
 export const metadata = { title: "Documentation" };
-export const generateStaticParams = () =>
-  ids.map((id) => ({ slug: id === "index" ? [] : [id] }));
 
 export default async function Page({
   params,

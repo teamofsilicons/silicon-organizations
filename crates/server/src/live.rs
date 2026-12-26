@@ -15,7 +15,9 @@ use tokio_stream::wrappers::ReceiverStream;
 type Sender = mpsc::Sender<std::result::Result<SseEvent, Infallible>>;
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/v1/orgs/{org}/events", get(events))
+    Router::new()
+        .route("/v1/orgs/{org}/events", get(events))
+        .route("/v1/orgs/{org}/events/tickets", post(ticket))
 }
 
 /// PostgreSQL delivers this only when the surrounding mutation commits.
@@ -62,12 +64,93 @@ fn ting_error(_: ting_client::Error) -> ApiError {
     ))
 }
 
-async fn events(
+/// Long enough to open a stream, too short to be worth stealing.
+const TICKET_LIFETIME: i64 = 30;
+
+/// A page cannot send a bearer with a stream, and its site keeps the sign-in out of the browser.
+/// The site's server asks for this instead: one stream, for this member and organization, once.
+async fn ticket(
     State(app): State<App>,
     Path(org): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let org = handle(&org)?;
+    let a = actor(&app, &headers).await?;
+    load(&app, &org).await?.member(&a.account.uuid)?;
+    let mut random = [0u8; 32];
+    aes_gcm::aead::OsRng.fill_bytes(&mut random);
+    let ticket = URL_SAFE_NO_PAD.encode(random);
+    let expires_at = now() + TICKET_LIFETIME;
+    sqlx::query("DELETE FROM live_tickets WHERE expires_at<=$1")
+        .bind(now())
+        .execute(&app.db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO live_tickets(digest,org_id,token_cipher,expires_at) VALUES($1,$2,$3,$4)",
+    )
+    .bind(Sha256::digest(&ticket).to_vec())
+    .bind(&org)
+    .bind(app.seal(&json!(a.token))?)
+    .bind(expires_at)
+    .execute(&app.db)
+    .await?;
+    let url = format!(
+        "{}/v1/orgs/{org}/events?ticket={ticket}",
+        app.config.backend_url
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"url":url,"expires_at":expires_at})),
+    )
+        .into_response())
+}
+
+/// The sign-in a ticket stands for. Using a ticket ends it.
+async fn redeem(app: &App, org: &str, ticket: &str, headers: &HeaderMap) -> ApiResult<HeaderMap> {
+    let refused = |message: &str| {
+        ApiError(DomainError::new(
+            401,
+            "invalid_ticket",
+            message,
+            "Ask for a new ticket and open the stream within 30 seconds.",
+        ))
+    };
+    if headers
+        .get("origin")
+        .is_some_and(|origin| origin.as_bytes() != app.config.public_url.as_bytes())
+    {
+        return Err(refused("Only the Organizations site can use this ticket."));
+    }
+    let sealed: Option<String> = sqlx::query_scalar(
+        "DELETE FROM live_tickets WHERE digest=$1 AND org_id=$2 AND expires_at>$3 RETURNING token_cipher",
+    )
+    .bind(Sha256::digest(ticket).to_vec())
+    .bind(org)
+    .bind(now())
+    .fetch_optional(&app.db)
+    .await?;
+    let sealed = sealed.ok_or_else(|| refused("This ticket was already used or has expired."))?;
+    let token = app.unseal(&sealed)?;
+    let bearer = format!("Bearer {}", token.as_str().unwrap_or_default());
+    let mut signed = HeaderMap::new();
+    signed.insert("authorization", bearer.parse().map_err(internal)?);
+    Ok(signed)
+}
+
+#[derive(serde::Deserialize)]
+struct Opening {
+    ticket: Option<String>,
+}
+async fn events(
+    State(app): State<App>,
+    Path(org): Path<String>,
+    Query(opening): Query<Opening>,
+    mut headers: HeaderMap,
+) -> ApiResult<Response> {
+    let org = handle(&org)?;
+    if let Some(ticket) = &opening.ticket {
+        headers = redeem(&app, &org, ticket, &headers).await?;
+    }
     let a = actor(&app, &headers).await?;
     // Authorize before allocating a receiver, and subscribe before taking the
     // snapshot so a concurrent commit cannot fall into a registration gap.

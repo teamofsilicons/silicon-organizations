@@ -57,12 +57,12 @@ Run the changed service's Rust tests and both frontend checks. Accounts database
 
 `python3 scripts/acceptance-sessions.py` exercises concurrent receivers, scope isolation, hidden votes, reconnect, revocation, member removal, CLI streaming and real account-wide notification delivery against this local stack. It writes only sanitized assertions to `docs/evidence/receiver-sessions.json`; synthetic credentials stay private under `.dev/`.
 
-Then `pnpm -C web test:live` uses that private fixture to test actual browser streams through the BFF, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
+Then `pnpm -C web test:live` uses that private fixture to test actual browser streams from the API, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
 
 For a deployment using HTTPS Ting, also verify the secure WebSocket path (it exercises TLS providers that loopback `ws://` cannot cover):
 
 ```sh
-ORGANIZATIONS_TEST_TING_URL=https://ting.teamofsilicons.com cargo test -p silicon-organizations-server secure_ting_receiver_connects -- --ignored
+ORGANIZATIONS_TEST_TING_URL=https://backend.ting.teamofsilicons.com cargo test -p silicon-organizations-server secure_ting_receiver_connects -- --ignored
 ```
 
 This opt-in check opens and closes an anonymous receiver; it sends no notification or account credential.

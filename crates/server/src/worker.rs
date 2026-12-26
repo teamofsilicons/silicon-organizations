@@ -250,7 +250,13 @@ fn superseded_reason(
     None
 }
 
-async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) -> ApiResult<()> {
+pub(crate) async fn send(
+    app: &App,
+    org: Option<&str>,
+    kind: &str,
+    p: &Value,
+    key: &str,
+) -> ApiResult<()> {
     if matches!(kind, "notification" | "invite_notification")
         && app.config.delivery != "local"
         && !app.catalog_ready.load(std::sync::atomic::Ordering::Acquire)
@@ -288,6 +294,15 @@ async fn send(app: &App, org: Option<&str>, kind: &str, p: &Value, key: &str) ->
                     &json!({}),
                     key,
                 )
+                .await?;
+        }
+        "projection" => {
+            // Sent as it is now, so a late retry never brings back an older name or logo.
+            let org = org.ok_or_else(|| internal("Projection lacks organization"))?;
+            let current = load(app, org).await?;
+            let body = json!({"name":current.name,"logo_url":current.logo_url,"version":current.version+1});
+            app.app()
+                .organization_upsert(org, &body, &format!("{key}:{}", current.version))
                 .await?;
         }
         "mail" | "report" => {

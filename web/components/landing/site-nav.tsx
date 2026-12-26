@@ -1,18 +1,15 @@
+import { connection } from "next/server";
 import { Menu } from "lucide-react";
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
 import { Mark } from "@/components/mark";
 import { homeHref } from "@/lib/navigation";
+import { accountsPages, developersPages } from "@/lib/server/endpoints";
 import styles from "./site-nav.module.css";
 
 const create = "/auth/start?return_to=%2F%3Fcreate%3D1";
-const links = [
-  { href: "/", label: "Organizations" },
-  { href: "/docs", label: "Docs" },
-  { href: "https://developers.teamofsilicons.com", label: "Developers" },
-  { href: "https://accounts.teamofsilicons.com", label: "Accounts" },
-];
+type Link = { href: string; label: string };
 
-function Links({ current }: { current?: string }) {
+function Links({ links, current }: { links: Link[]; current?: string }) {
   return links.map(({ href, label }) => (
     <a
       key={href}
@@ -40,7 +37,15 @@ function Actions({ className }: { className: string }) {
 }
 
 /** The bar of every public page. It needs no script: the phone menu is a native popover. */
-export function SiteNav({ current }: { current?: "/" | "/docs" }) {
+export async function SiteNav({ current }: { current?: "/" | "/docs" }) {
+  await connection(); // The addresses belong to the running site, not to the build.
+  const accounts = await accountsPages().catch(() => null);
+  const links: Link[] = [
+    { href: "/", label: "Organizations" },
+    { href: "/docs", label: "Docs" },
+    { href: developersPages(), label: "Developers" },
+    ...(accounts ? [{ href: accounts, label: "Accounts" }] : []),
+  ];
   return (
     <header className={styles.header}>
       <nav className={styles.bar} aria-label="Silicon Organizations">
@@ -56,7 +61,7 @@ export function SiteNav({ current }: { current?: "/" | "/docs" }) {
         </div>
         <div className={styles.center}>
           <div className={styles.group} data-sq="surface">
-            <Links current={current} />
+            <Links links={links} current={current} />
           </div>
         </div>
         <Actions className={styles.actions!} />
@@ -72,7 +77,7 @@ export function SiteNav({ current }: { current?: "/" | "/docs" }) {
         <div id="site-menu" popover="auto" className={styles.menu}>
           <Actions className={styles.menuActions!} />
           <div className={styles.links}>
-            <Links current={current} />
+            <Links links={links} current={current} />
           </div>
         </div>
       </nav>

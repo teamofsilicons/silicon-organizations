@@ -1,12 +1,9 @@
-import { apiOrigin, sameOrigin } from "@/lib/server/config";
+import { sameOrigin } from "@/lib/server/config";
+import { organizationsBackend } from "@/lib/server/endpoints";
 import { accessToken, createSession } from "@/lib/server/session";
 type Context = { params: Promise<{ path: string[] }> };
 async function proxy(request: Request, context: Context) {
   const { path } = await context.params;
-  const live = request.method === "GET" && path.length === 3 && path[0] === "orgs" && path[2] === "events";
-  if (live && ((request.headers.has("Origin") && !sameOrigin(request)) ||
-    ["cross-site", "same-site"].includes(request.headers.get("Sec-Fetch-Site") ?? "")))
-    return Response.json({ error: { message: "Open live updates from Organizations." } }, { status: 403 });
   if (
     path.some(
       (segment) =>
@@ -14,7 +11,10 @@ async function proxy(request: Request, context: Context) {
         segment === ".." ||
         !/^[a-zA-Z0-9_.-]+$/.test(segment),
     ) ||
-    ["internal", "auth", "dev"].includes(path[0] ?? "")
+    ["internal", "auth", "dev"].includes(path[0] ?? "") ||
+    // Pages load logos and open live updates on the backend itself.
+    (request.method === "GET" &&
+      (path[0] === "logos" || (path[0] === "orgs" && path[2] === "events")))
   )
     return Response.json(
       { error: { message: "This endpoint is unavailable in the browser." } },
@@ -28,21 +28,18 @@ async function proxy(request: Request, context: Context) {
       { status: 403 },
     );
   try {
-    const publicLogo =
-      request.method === "GET" && path[0] === "logos" && path.length === 2;
-    const token = publicLogo ? null : await accessToken();
+    const token = await accessToken();
     const publicRead =
-      publicLogo ||
-      (request.method === "GET" &&
-        (path[0] === "meta" ||
-          (path[0] === "invites" && path.length === 2) ||
-          (path[0] === "orgs" && path[1] === "availability")));
+      request.method === "GET" &&
+      (path[0] === "meta" ||
+        (path[0] === "invites" && path.length === 2) ||
+        (path[0] === "orgs" && path[1] === "availability"));
     if (!token && !publicRead)
       return Response.json(
         { error: { code: "unauthenticated", message: "Sign in to continue." } },
         { status: 401 },
       );
-    const headers = new Headers({ Accept: live ? "text/event-stream" : "application/json" });
+    const headers = new Headers({ Accept: "application/json" });
     if (token) headers.set("Authorization", `Bearer ${token}`);
     const key = request.headers.get("Idempotency-Key");
     if (key) headers.set("Idempotency-Key", key);
@@ -50,7 +47,7 @@ async function proxy(request: Request, context: Context) {
       headers.set("Content-Type", request.headers.get("Content-Type")!);
     const url = new URL(
       `/v1/${path.map(encodeURIComponent).join("/")}`,
-      apiOrigin(),
+      organizationsBackend(),
     );
     url.search = new URL(request.url).search;
     const limit =
@@ -104,25 +101,13 @@ async function proxy(request: Request, context: Context) {
       body,
       cache: "no-store",
       redirect: "manual",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(live ? 325000 : 30000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
     });
     const output = new Headers({
       "Cache-Control": "no-store",
       "Content-Type":
         response.headers.get("Content-Type") || "application/json",
     });
-    if (live) {
-      output.set("Cache-Control", "no-store, no-transform");
-      output.set("X-Accel-Buffering", "no");
-    }
-    if (publicLogo) {
-      output.set(
-        "Cache-Control",
-        response.headers.get("Cache-Control") || "no-store",
-      );
-      output.set("X-Content-Type-Options", "nosniff");
-      output.set("Content-Security-Policy", "default-src 'none'; sandbox");
-    }
     for (const name of ["Content-Disposition", "Retry-After", "X-Request-Id"]) {
       const value = response.headers.get(name);
       if (value) output.set(name, value);

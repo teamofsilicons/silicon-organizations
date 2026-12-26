@@ -85,9 +85,10 @@ export function useSavedPeople() {
   });
 }
 export function sharedFiles(
+  briefcase: string,
   params: { from?: string; contacts?: string; min_trust?: string } = {},
 ) {
-  const url = new URL("https://briefcase.teamofsilicons.com/shared");
+  const url = new URL("/shared", briefcase);
   for (const [key, value] of Object.entries(params))
     if (value) url.searchParams.set(key, value);
   return url.toString();

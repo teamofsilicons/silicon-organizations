@@ -6,11 +6,13 @@ mod integrations;
 mod live;
 pub use integrations::AppIntegration;
 pub use live::{LiveEvent, LiveSession};
+pub use silicon_organizations_core::endpoints;
 pub use silicon_organizations_core::{
     APP_ID, Access, Account, Capabilities, DomainError, Invite, Member, Mode, Organization,
     OwnerOffer, Team, TeamPermissions, Vote,
 };
-pub const DEFAULT_URL: &str = "https://organizations.teamofsilicons.com";
+/// The hosted Organizations backend.
+pub const DEFAULT_URL: &str = endpoints::ORGANIZATIONS_BACKEND.default;
 /// Maximum original logo size accepted by the public upload API (2 MiB).
 pub const MAX_LOGO_BYTES: usize = 2 * 1024 * 1024;
 /// Product and API documentation distributed inside the Rust package.
@@ -52,12 +54,7 @@ pub struct OrganizationsClient {
 }
 impl OrganizationsClient {
     pub fn new(base: &str) -> Result<Self> {
-        let mut base = url::Url::parse(base)?;
-        if !matches!(base.scheme(), "https" | "http") || base.host_str().is_none() {
-            return Err(Error::Api(DomainError::invalid(
-                "The service URL must be an HTTP or HTTPS origin.",
-            )));
-        }
+        let mut base = url::Url::parse(&endpoints::address(base).map_err(Error::Api)?)?;
         base.set_path(&format!("{}/", base.path().trim_end_matches('/')));
         Ok(Self {
             http: Http::builder()
@@ -97,6 +94,14 @@ impl OrganizationsClient {
             r = r.header("Idempotency-Key", key);
         }
         response(r.send().await?).await
+    }
+    /// Where people sign in to a company's own Accounts, as its backend describes it.
+    pub async fn accounts_pages(accounts_backend: &str) -> Result<String> {
+        let accounts = Self::new(accounts_backend)?;
+        let url = accounts.base.join(".well-known/openid-configuration")?;
+        let found = response(accounts.http.get(url).send().await?).await?;
+        let page = url::Url::parse(found["authorization_endpoint"].as_str().unwrap_or(""))?;
+        endpoints::address(&page.origin().ascii_serialization()).map_err(Error::Api)
     }
     pub async fn meta(&self) -> Result<Value> {
         self.request(Method::GET, "/v1/meta", None, None).await

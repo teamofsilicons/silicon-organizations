@@ -100,6 +100,8 @@ async function main() {
         "/api/orgs",
         "",
       );
+      // These fixtures have no live updates.
+      if (path.endsWith("/events/tickets")) return route.abort();
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON() as Record<string, unknown>;
         actions.push(body);

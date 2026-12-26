@@ -31,7 +31,7 @@ import {
 } from "./parts";
 import { PeoplePicker, PersonLabel } from "./people";
 
-export function Contacts() {
+export function Contacts({ briefcase }: { briefcase: string }) {
   const owner = useMe().data?.account.uuid;
   const client = useQueryClient();
   const { toast } = useToastStack();
@@ -107,7 +107,7 @@ export function Contacts() {
                       <ButtonLink
                         size="sm"
                         variant="ghost"
-                        href={sharedFiles({ from: person.uuid })}
+                        href={sharedFiles(briefcase, { from: person.uuid })}
                         aria-label={`Files shared by ${person.display_name}`}
                       >
                         Shared files
@@ -155,7 +155,7 @@ export function Contacts() {
             ) : null}
           </>
         ) : null}
-        <SharedFiles />
+        <SharedFiles briefcase={briefcase} />
         {connection.data ? (
           <Section title="Silicon Contacts">
             <Row
@@ -305,7 +305,7 @@ function ContactEditor({
     </form>
   );
 }
-function SharedFiles() {
+function SharedFiles({ briefcase }: { briefcase: string }) {
   const [filter, setFilter] = useState("all");
   const [trust, setTrust] = useState("");
   const [text, setText] = useState("");
@@ -365,7 +365,7 @@ function SharedFiles() {
           <ButtonLink
             size="sm"
             variant="secondary"
-            href={sharedFiles({
+            href={sharedFiles(briefcase, {
               from: sender?.uuid,
               contacts: filter === "all" ? undefined : filter,
               min_trust: trust,

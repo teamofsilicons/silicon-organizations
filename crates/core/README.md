@@ -4,7 +4,7 @@ Last updated: 2026-12-26
 
 ## What this is
 
-The rules of an organization as plain Rust, with no network and no database. The API uses it for every decision. The Rust client uses its types.
+The rules of an organization as plain Rust, with no network and no database, and the list of addresses that the Rust code uses. The API uses it for every decision. The Rust client uses its types.
 
 ## How it works
 
@@ -28,7 +28,7 @@ cargo test -p silicon-organizations-core
 
 ## Settings and addresses
 
-None.
+`src/endpoints.rs` lists every address the API, the client and the command line use, with the environment variable that changes each one. The order is: command-line flag, environment, saved setting, default. Only HTTPS is accepted, except on this computer. The site has its own list in [`web/lib/server/endpoints.ts`](../../web/lib/server/endpoints.ts).
 
 ## Where data is kept
 

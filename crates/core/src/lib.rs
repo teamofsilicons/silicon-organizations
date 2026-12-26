@@ -594,4 +594,5 @@ impl Outcome {
     }
 }
 mod actions;
+pub mod endpoints;
 pub use actions::{apply_action, ensure_handle_free, reconcile_votes, validate_new_member};

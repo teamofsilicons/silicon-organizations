@@ -11,7 +11,7 @@ m = importlib.import_module("acceptance-api")
 state = json.loads((m.DEV / "acceptance-api-state.json").read_text())
 org = state["org"]
 home = m.DEV / "cli-acceptance-home"
-cli = [str(m.ROOT / "target/debug/silicon-organizations"), "--url", m.O, "--json"]
+cli = [str(m.ROOT / "target/debug/silicon-organizations"), "--organizations-backend-url", m.O, "--json"]
 checks = []
 
 

@@ -1,5 +1,5 @@
 import { dehydrate, QueryClient } from "@tanstack/react-query";
-import { apiOrigin } from "./config";
+import { organizationsBackend } from "./endpoints";
 import { accessToken } from "./session";
 
 class SignedOut extends Error {}
@@ -14,7 +14,7 @@ export async function preload(org?: string) {
     const token = await accessToken();
     if (!token) return null;
     const read = async (path: string) => {
-      const response = await fetch(`${apiOrigin()}/v1${path}`, {
+      const response = await fetch(`${organizationsBackend()}/v1${path}`, {
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
