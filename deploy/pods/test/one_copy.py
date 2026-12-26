@@ -71,6 +71,7 @@ def before():
 
 def round_(signal, away):
     db, kept = Database(DATABASE), pickle.loads(STATE.read_bytes())
+    near("rules", clear=True)
     # Each kind of work in an organization of its own, so that they really run at the same time.
     new, steady, access, ballot = Org("new"), Org("steady"), Org("access"), Org("ballot")
     blocked, removed, helper = access.join("blocked"), access.join("removed"), steady.join("helper")

@@ -178,6 +178,10 @@ def sign_ins():
     refused("auth/refresh: the reuse ended that sign-in", call("GET", "/v1/me", fresh["access_token"]), 401)
 
     refused("auth/logout: without sign-in", call("POST", "/v1/auth/logout", body={}), 401)
+    elsewhere = near("session", uuid=account["uuid"], app="briefcase")["access_token"]
+    call("POST", "/v1/auth/logout", elsewhere, {})
+    check("auth/logout: ends no session of another app", call("GET", "/v1/integrations/briefcase/me", elsewhere).status == 200)
+    refused("auth/logout: no key", call("POST", "/v1/auth/logout", first["access_token"], {}, key=None), 400)
     good(call("POST", "/v1/auth/logout", first["access_token"], {}, copy=0))
     for copy in range(len(COPIES)):
         refused(f"auth/logout: copy {copy + 1} refuses that sign-in at once", call("GET", "/v1/me", first["access_token"], copy=copy), 401)
@@ -322,6 +326,7 @@ def organization():
     check("GET publishing-policy: an admin reads it", good(call("GET", policy, admin))["publishing_policy"] == {"grants": []})
     refused("GET publishing-policy: a normal member", call("GET", policy, member), 403)
     refused("GET publishing-policy: the owner of another organization", call("GET", policy, stranger), NOT_YOURS)
+    refused("GET publishing-policy: an unknown organization", call("GET", f"/v1/orgs/{unique('none')}/publishing-policy", org.owner), 404)
 
 
 # ---- Actions ----------------------------------------------------------------------------------------
@@ -416,6 +421,8 @@ def teams_and_members():
              [("another org_id", INVALID, {"org_id": "another"}), ("empty name", INVALID, {"name": ""}), ("name is a number", INVALID, {"name": 5})], outsiders, others)
 
     leaver = org.join("lena")
+    for title, who in [("without sign-in", None), *outsiders]:
+        refused(f"leave: {title}", org.act(who, "leave"), 401 if who is None else NOT_YOURS)
     org.do(leaver, "leave")
     check("leave: gone from the organization", org.member(leaver) is None)
     refused("leave: no way back", call("GET", f"/v1/orgs/{org.id}", leaver), (401, 403, 404))
@@ -1014,6 +1021,10 @@ def other_apps():
     check("publishers: only the public identity", good(call("GET", f"{root}/publishers/{org.id}", stranger)).json == {"org_id": org.id, "name": "Laurel Studio"})
     refused("publishers: an unknown one", call("GET", f"{root}/publishers/{unique('none')}", owner), 404)
     refused("publishing-policy: a normal member", call("GET", f"{one}/publishing-policy", normal), 403)
+    nowhere = f"{root}/orgs/{unique('none')}"
+    refused("publishing-policy: an unknown organization", call("GET", f"{nowhere}/publishing-policy", owner), 404)
+    refused("validate: an unknown organization", call("POST", f"{nowhere}/publishing-policy/validate", owner, policy), 404)
+    refused("actions for apps: an unknown organization", call("POST", f"{nowhere}/actions", owner, {"action": "team_create", "name": "Mine"}), 404)
     check("publishing-policy: an owner", good(call("GET", f"{one}/publishing-policy", owner))["org_id"] == org.id)
     check("validate: a good policy", good(call("POST", f"{one}/publishing-policy/validate", normal, policy)).json == {"valid": True})
     for title, wrong in (("an unknown team", {"grants": [{"subject": {"type": "team", "id": "nothing"}, "permissions": ["read"]}]}),
@@ -1063,6 +1074,9 @@ def other_apps():
     found = good(service("silicon-apps", secret["silicon-apps"]))
     check("publishing/accounts: a platform service rechecks a member", [sorted(o["permissions"]["apps"]) for o in found["organizations"]] == [["create", "publish"]], found)
     check("publishing/accounts: only its own kind", list(found["organizations"][0]["permissions"]) == ["apps"], found)
+    path = "/v1/integrations/silicon-apps/publishing/accounts/"
+    refused("publishing/accounts: without sign-in", call("GET", path + member.uuid), (401, 403))
+    refused("publishing/accounts: an impossible ID", service("silicon-apps", secret["silicon-apps"], uid="nobody"), (400, 403, 404, 422))
     refused("publishing/accounts: a wrong secret", service("silicon-apps", "wrong"), (401, 403))
     refused("publishing/accounts: another app", service("briefcase", secret["briefcase"]), (401, 403))
     refused("publishing/accounts: a service under another name", service("silicon-cells", secret["silicon-cells"], path_app="silicon-apps"), (401, 403))
