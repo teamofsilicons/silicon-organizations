@@ -116,7 +116,22 @@ def round_(signal, away):
         time.sleep(0.7)
     print(f"        Accounts and Ting were in the middle of: {dict(zip(('silicon', 'organization', 'access', 'removal', 'events', 'mails', 'tings'), used))}")
     check("the new copy started", until(lambda: Path("/tmp/started").exists(), 60))
-    started = time.time()
+    started, arrived = time.time(), []
+
+    def photos():
+        return [e for e in steady.logs(steady.owner) if e["kind"] == "account.photo"]
+
+    def watch():
+        """Notes when Accounts' events are in the log. The new copy may not answer yet."""
+        while time.time() - started < 90 and not arrived:
+            try:
+                if len(photos()) >= 3:
+                    arrived.append(time.time() - started)
+            except (OSError, http.client.HTTPException, AssertionError):
+                pass
+            time.sleep(0.5)
+    watching = threading.Thread(target=watch)
+    watching.start()
     if signal == "TERM":
         check("the live view was told to reconnect", live.wait("reconnect", 1), live.names())
     for title, client in slow.items():
@@ -154,11 +169,8 @@ def round_(signal, away):
     check("the vote that ended meanwhile is counted once", ended and len([e for e in ballot.logs(owners[0], kind="vote.failed") if e["data"].get("vote") == votes[0]]) == 1)
     voters = until(lambda: (lambda u: u if len(u) >= 3 else None)([m["to_uuid"] for m in near("delivered", after=last)["items"] if m["by"] == "ting" and votes[0] in str(m)]), 20)
     check("and each voter is told once", sorted(voters or []) == sorted(o.uuid for o in owners[:3]), voters)
-
-    def photos():
-        return [e for e in steady.logs(steady.owner) if e["kind"] == "account.photo"]
-    arrived = until(lambda: len(photos()) >= 3, 60, 1)
-    check(f"Accounts' three events arrive, {time.time() - started:.0f} s after the start", arrived and time.time() - started < 90)
+    watching.join()
+    check(f"Accounts' three events arrive, {arrived[0]:.0f} s after the start" if arrived else "Accounts' three events arrive", arrived and arrived[0] <= 50, arrived)
     time.sleep(3)
     check("each of them once", len(photos()) == 3, len(photos()))
     check_kept(kept)
