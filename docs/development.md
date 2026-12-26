@@ -51,6 +51,8 @@ The launcher detects an already healthy service. If a recorded process is alive 
 
 ## Checks
 
+The full tests run on GitHub, started by hand before a release: `gh workflow run tests.yml --ref main`. They cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them. `.github/workflows/tests.yml` names the Accounts commit it builds with. Change that together with the `silicon-accounts-client` version in `Cargo.toml`.
+
 Run the changed service's Rust tests and both frontend checks. Accounts database tests use `ACCOUNTS_TEST_ADMIN_URL=postgres://postgres@127.0.0.1:5548/postgres`; each creates its own throwaway database. Browser acceptance uses the real local services and the synthetic Carbon/Silicon fixtures, including email/phone/provider proof, selection, invitations and role denials. Production checks and real external provider delivery must be reported separately from this local environment.
 
 `python3 scripts/acceptance-sessions.py` exercises concurrent receivers, scope isolation, hidden votes, reconnect, revocation, member removal, CLI streaming and real account-wide notification delivery against this local stack. It writes only sanitized assertions to `docs/evidence/receiver-sessions.json`; synthetic credentials stay private under `.dev/`.

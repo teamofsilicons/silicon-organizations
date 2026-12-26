@@ -1,0 +1,124 @@
+name: Tests
+
+# All tests, started by hand before a release.
+# Left out: the acceptance and browser scripts, which need a running local Accounts and Ting (docs/development.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second start on the same branch stops the older run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Accounts commit that silicon-accounts-client 0.9.1 was published from. Change it together with the version in Cargo.toml.
+  ACCOUNTS_COMMIT: 45b02a50552943ab06a73c672b1c6a852640477c
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: organizations_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-retries 30
+    env:
+      ORGANIZATIONS_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/organizations_test
+    defaults:
+      run:
+        working-directory: silicon-organizations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: silicon-organizations
+          persist-credentials: false
+      # Cargo.toml expects Accounts beside this repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: teamofsilicons/silicon-accounts
+          ref: ${{ env.ACCOUNTS_COMMIT }}
+          path: silicon-accounts
+          persist-credentials: false
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: silicon-organizations
+      # Without --all, which would also check the files of Accounts.
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The database tests share one database: each makes its own organization, and sqlx locks the migrations.
+      - run: cargo test --workspace --locked
+      # Without a database those tests pass and check nothing. Each one leaves its organizations behind, so look for them.
+      - name: Check that the database tests used the database
+        run: |
+          for prefix in bc pub log; do
+            count=$(psql "$ORGANIZATIONS_TEST_DATABASE_URL" -Atc "SELECT count(*) FROM organizations WHERE org_id LIKE '$prefix-%'")
+            echo "$prefix: $count organizations"
+            test "$count" -gt 0
+          done
+      # Packs and compiles the package as crates.io would get it. Publishes nothing.
+      - run: cargo package --locked -p silicon-publishing-policy
+
+  website:
+    name: Website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the pnpm version in web/package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tests/check_bundled_docs.py
+      - run: python3 -m unittest deploy/test_install.py
+
+  # The one result to look at. It also runs, and fails, when a job above failed, was cancelled or was skipped.
+  # Keep its name, so that main can be locked on it later.
+  passed:
+    name: Tests passed
+    if: always()
+    needs: [rust, website, python]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every other job must have passed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'all(.result == "success")' <<< "$JOBS"

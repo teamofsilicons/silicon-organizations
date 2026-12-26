@@ -4,7 +4,7 @@ Last updated: 2026-12-26
 
 ## What this is
 
-Everything that puts Organizations on its production server, and the packaging of the command line. People who release Organizations use it. Nothing here runs by itself: both GitHub workflows are started by hand.
+Everything that puts Organizations on its production server, and the packaging of the command line. People who release Organizations use it. Nothing here runs by itself: every GitHub workflow is started by hand, the [tests](../docs/development.md#checks) too.
 
 ## How it works
 
