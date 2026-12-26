@@ -51,7 +51,9 @@ The launcher detects an already healthy service. If a recorded process is alive 
 
 ## Checks
 
-The full tests run on GitHub, started by hand before a release: `gh workflow run tests.yml --ref main`. They cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them.
+For every pull request that changes the backend, and every push to `main`, GitHub runs the Rust tests, lint and all backend tests against the image (`backend.yml`). `Backend checks` is green only when all of them passed, or when nothing of the backend changed.
+
+The website is tested only by hand, before a release: `gh workflow run tests.yml --ref main`. These tests cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them.
 
 Run the changed service's Rust tests and both frontend checks. Accounts database tests use `ACCOUNTS_TEST_ADMIN_URL=postgres://postgres@127.0.0.1:5548/postgres`; each creates its own throwaway database. Browser acceptance uses the real local services and the synthetic Carbon/Silicon fixtures, including email/phone/provider proof, selection, invitations and role denials. Production checks and real external provider delivery must be reported separately from this local environment.
 

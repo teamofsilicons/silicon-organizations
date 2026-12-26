@@ -55,13 +55,13 @@ What the server then does by itself, without any request. In `production` this r
 
 To look at the data without any of that, don't run `serve`.
 
-## What is missing for two copies
+## One copy or two
 
-The two copies test has not passed on GitHub yet. Until it has, `pod.yaml` asks for one copy, and an update stops the old one before it starts the new one.
+The two copies test passes on GitHub since 26 December 2026. `pod.yaml` still asks for one copy, which is enough to go live, and an update stops the old one before it starts the new one. For two, raise `min` and `max` and take out the line `update: stop_first`. From then on the two copies test counts.
 
 ## Not checked yet
 
-The `Pod` workflow does not build the website. The redirect for old logo links in [`route.ts`](../../web/app/api/orgs/%5B...path%5D/route.ts) has never been compiled. Run the `Tests` workflow by hand before the website goes live.
+No check that starts by itself builds the website. Run the `Tests` workflow by hand before the website goes live. The redirect for old logo links in [`route.ts`](../../web/app/api/orgs/%5B...path%5D/route.ts) has not been tried with a real old link.
 
 ## Run two copies on your computer
 

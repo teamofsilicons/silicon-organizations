@@ -80,8 +80,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
-      # Not the publishing package, which is no part of the backend: its test module is not at the end of the file.
-      - run: cargo clippy --workspace --exclude silicon-publishing-policy --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         timeout-minutes: 15
       # Also after a lint error, so that it never hides whether the tests pass.
       - run: cargo test --workspace --locked --no-fail-fast
