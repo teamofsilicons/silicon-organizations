@@ -2,11 +2,6 @@ name: Build and verify Organizations CLI packages
 
 on:
   workflow_dispatch:
-    inputs:
-      accounts_ref:
-        description: Full 40-character Accounts commit containing the Organizations service bridge
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -38,11 +33,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: silicon-organizations
-      - uses: actions/checkout@v4
-        with:
-          repository: teamofsilicons/silicon-accounts
-          ref: ${{ inputs.accounts_ref }}
-          path: silicon-accounts
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.98.0"

@@ -121,6 +121,8 @@ def run():
     process = None
     log = open(DEV / "recovery-api.log", "ab", opener=lambda name, flags: os.open(name, flags, 0o600))
 
+    subprocess.run([str(ROOT / "target/debug/organizations-api"), "migrate"], cwd=ROOT, env=env, check=True, stdout=log, stderr=log)
+
     def start():
         process = subprocess.Popen([str(ROOT / "target/debug/organizations-api")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         for _ in range(100):

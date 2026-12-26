@@ -13,10 +13,6 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The Accounts commit that silicon-accounts-client 0.9.1 was published from. Change it together with the version in Cargo.toml.
-  ACCOUNTS_COMMIT: 45b02a50552943ab06a73c672b1c6a852640477c
-
 jobs:
   rust:
     name: Rust
@@ -32,27 +28,13 @@ jobs:
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-retries 30
     env:
       ORGANIZATIONS_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/organizations_test
-    defaults:
-      run:
-        working-directory: silicon-organizations
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: silicon-organizations
-          persist-credentials: false
-      # Cargo.toml expects Accounts beside this repository.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: teamofsilicons/silicon-accounts
-          ref: ${{ env.ACCOUNTS_COMMIT }}
-          path: silicon-accounts
           persist-credentials: false
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: silicon-organizations
-      # Without --all, which would also check the files of Accounts.
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The database tests share one database: each makes its own organization, and sqlx locks the migrations.

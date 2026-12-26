@@ -48,7 +48,11 @@ class InstallTest(unittest.TestCase):
             self.assertIn(('systemctl', 'disable', '--now', 'organizations-web'), commands)
             unit = (root / 'etc/systemd/system/organizations-api.service').read_text()
             self.assertIn('User=organizations\n', unit)
-            self.assertIn('ExecStart=/opt/organizations/current/bin/organizations-api\n', unit)
+            self.assertIn('ExecStart=/opt/organizations/current/bin/organizations-api serve\n', unit)
+            migrate = (root / 'etc/systemd/system/organizations-migrate.service').read_text()
+            self.assertIn('Type=oneshot\n', migrate)
+            self.assertIn('User=organizations\n', migrate)
+            self.assertIn('ExecStart=/opt/organizations/current/bin/organizations-api migrate\n', migrate)
             env = (root / 'etc/organizations/api.env').read_text()
             for name in ('SILICON_ORGANIZATIONS_URL', 'SILICON_ORGANIZATIONS_BACKEND_URL', 'SILICON_ACCOUNTS_BACKEND_URL'):
                 self.assertIn(name + '=', env)
@@ -59,6 +63,7 @@ class InstallTest(unittest.TestCase):
             self.assertNotIn('secret-not-for-output', repr(commands))
             self.assertNotIn('test-private-password', repr(commands))
             self.assertIn(('systemctl', 'restart', 'organizations-api'), commands)
+            self.assertLess(commands.index(('systemctl', 'start', 'organizations-migrate')), commands.index(('systemctl', 'restart', 'organizations-api')))
             self.assertIn(('systemctl', 'restart', 'organizations-caddy'), commands)
 
 

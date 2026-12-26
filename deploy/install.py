@@ -144,7 +144,8 @@ def install(args):
         raise
 
 def activate(args):
-    write('/etc/systemd/system/organizations-api.service', '''[Unit]\nDescription=Silicon Organizations api\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nUser=organizations\nGroup=organizations\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/api.env\nExecStart=/opt/organizations/current/bin/organizations-api\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=45\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n''')
+    write('/etc/systemd/system/organizations-api.service', '''[Unit]\nDescription=Silicon Organizations api\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nUser=organizations\nGroup=organizations\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/api.env\nExecStart=/opt/organizations/current/bin/organizations-api serve\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=45\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n''')
+    write('/etc/systemd/system/organizations-migrate.service', '''[Unit]\nDescription=Silicon Organizations database changes\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nType=oneshot\nUser=organizations\nGroup=organizations\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/api.env\nExecStart=/opt/organizations/current/bin/organizations-api migrate\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n''')
     run('install', '-d', '-m', '755', '/etc/organizations-caddy')
     write('/etc/organizations-caddy/Caddyfile', '''{\n    email lords@teamofsilicons.com\n}\n''' + BACKEND + ''' {\n    # Only JSON is compressed. Live event streams stay as they are.\n    encode {\n        gzip\n        match header Content-Type application/json*\n    }\n    @api path /v1/* /healthz /readyz\n    handle @api {\n        reverse_proxy 127.0.0.1:8660 {\n            header_up X-Forwarded-For {remote_host}\n        }\n    }\n    handle {\n        respond "This address answers the Organizations API. The site is https://''' + PAGES + '''" 404\n    }\n}\n''')
     write('/etc/systemd/system/organizations-caddy.service', '''[Unit]\nDescription=Silicon Organizations HTTPS\nAfter=network-online.target\nWants=network-online.target\n[Service]\nUser=organizations-caddy\nGroup=organizations-caddy\nEnvironment=HOME=/var/lib/organizations-caddy\nExecStart=/opt/organizations/current/bin/caddy run --config /etc/organizations-caddy/Caddyfile --adapter caddyfile\nExecReload=/opt/organizations/current/bin/caddy reload --config /etc/organizations-caddy/Caddyfile --adapter caddyfile\nRestart=on-failure\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nReadWritePaths=/var/lib/organizations-caddy\n[Install]\nWantedBy=multi-user.target\n''')
@@ -158,6 +159,8 @@ def activate(args):
     # The site runs on Vercel. Its old service stops here; its files and saved sessions stay on the disk.
     run('systemctl', 'disable', '--now', 'organizations-web', check=False)
     run('systemctl', 'enable', 'organizations-api', 'organizations-caddy')
+    # The server itself never changes the tables. This waits, and fails when the change fails.
+    run('systemctl', 'start', 'organizations-migrate')
     run('systemctl', 'restart', 'organizations-api')
     wait_ready('http://127.0.0.1:8660/readyz')
     run('systemctl', 'restart', 'organizations-caddy')

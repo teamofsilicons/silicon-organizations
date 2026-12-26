@@ -151,6 +151,7 @@ def start_api():
         "SILICON_ORGANIZATIONS_URL": "http://localhost:8661", "SILICON_TING_BACKEND_URL": "http://localhost:8662",
         "SILICON_ORGANIZATIONS_BACKEND_URL": "http://localhost:8660",
         "ORGANIZATIONS_SESSION_KEY": cfg["organizations_session_key"], "ORGANIZATIONS_DELIVERY": "live"}
+    run([ROOT / "target/debug/organizations-api", "migrate"], env=env)
     launch("organizations-api", [ROOT / "target/debug/organizations-api"], env, ROOT, "http://localhost:8660/healthz")
 
 

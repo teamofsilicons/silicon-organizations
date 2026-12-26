@@ -10,7 +10,7 @@ Everything that puts the Organizations backend on its AWS server, and the packag
 
 1. `production-package.yml` builds the API for the server from one commit. `package.py` puts it in one archive with Caddy and writes its SHA-256.
 2. A person uploads the archive to the private bucket and runs `install.py` on the server.
-3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
+3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, brings the database up to date with `organizations-api migrate`, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
 4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/v1/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
 
 | File | What it does |
@@ -52,7 +52,7 @@ Required runtime settings are documented in `.env.example`. Apply the additive A
 | `backend.organizations.teamofsilicons.com` | `/v1/*`, `/healthz`, `/readyz` | AWS |
 | `organizations.teamofsilicons.com` | the site | Vercel |
 
-AWS serves no pages, and the site answers no API calls. At start the backend rewrites saved links to uploaded logos to its own address and sends the new links to Accounts.
+AWS serves no pages, and the site answers no API calls. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.
 
 The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. It needs these production settings:
 
@@ -94,11 +94,11 @@ The installed command is `silicon-organizations`. Users install and update throu
 
 `stack.json` provisions an ARM64 EC2 host and elastic IP, encrypted retained root disk, SSM-only administration, HTTP/HTTPS ingress, an encrypted versioned private backup/release bucket, and a role scoped to this service's runtime secret and bucket. Backups expire after 30 days. PostgreSQL and the API process bind to loopback. The current stack is `silicon-organizations-production` in `us-east-2`; never put secret values in command arguments, logs or source control.
 
-The `production-package.yml` workflow builds an ARM64 Linux release from a committed Organizations revision and a specified full Accounts commit. Its API targets glibc 2.34. It downloads the official Caddy release and checks its upstream digest. The site is not part of this package. `package.py` requires a clean checkout and creates an archive and SHA-256 receipt.
+The `production-package.yml` workflow builds an ARM64 Linux release from a committed Organizations revision. Its API targets glibc 2.34. It downloads the official Caddy release and checks its upstream digest. The site is not part of this package. `package.py` requires a clean checkout and creates an archive and SHA-256 receipt.
 
 If Actions artifact storage refuses the upload, the workflow retains the same archive and receipt as assets of a draft release named `production-build-RUN_ID-ATTEMPT`. Download those assets with `gh release download` and perform the same revision and SHA-256 checks. Each run attempt uses a new draft; it never overwrites an earlier archive or publishes a CLI/SDK release.
 
-The root-only `install.py` verifies the archive hash and source revision, fetches the private runtime secret from Secrets Manager, backs up the database before starting the migrated API, installs restricted systemd services and Caddy, and configures hourly PostgreSQL backups. An exclusive lock prevents concurrent installs. If activation or readiness fails after the release switch, the installer stops services. An operator must assess schema and data compatibility before any manual rollback; no older code is started automatically. Local installer tests run with `python3 -m unittest deploy/test_install.py`.
+The root-only `install.py` verifies the archive hash and source revision, fetches the private runtime secret from Secrets Manager, backs up the database, runs `organizations-api migrate` and only then starts the API, installs restricted systemd services and Caddy, and configures hourly PostgreSQL backups. An exclusive lock prevents concurrent installs. If activation or readiness fails after the release switch, the installer stops services. An operator must assess schema and data compatibility before any manual rollback; no older code is started automatically. Local installer tests run with `python3 -m unittest deploy/test_install.py`.
 
 The provisioned stack's instance is `i-009f2243b3b086b68`, public IP `77.112.139.194`, and bucket is `silicon-organizations-production-backups-r72bmcjvcksr`. EC2 termination protection is enabled. Its runtime secret is `silicon-organizations/production/runtime`; the private JSON must contain `ORGANIZATIONS_APP_SECRET`, `ORGANIZATIONS_DATABASE_URL` for the dedicated loopback `organizations` role/database, and `ORGANIZATIONS_SESSION_KEY` containing 32 random bytes encoded as base64url. Preserve the session key across releases. `/var/lib/organizations-web/sessions` holds sign-ins from when this host served the site; the installer stops that service and leaves its files. The instance role can read only that secret and the bucket's release objects, and can write only its backup objects.
 
