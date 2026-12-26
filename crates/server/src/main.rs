@@ -587,7 +587,7 @@ fn main() -> anyhow::Result<()> {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
         None | Some("serve") => runtime.block_on(serve()),
-        Some("migrate") => runtime.block_on(migrate()),
+        Some("migrate") => runtime.block_on(async { migrate(&database(1).await?).await }),
         Some(other) => Err(anyhow::anyhow!(
             "Unknown command “{other}”. Use serve or migrate."
         )),
@@ -690,10 +690,9 @@ async fn database(connections: u32) -> anyhow::Result<PgPool> {
 }
 /// Brings the database up to date. It leaves changes of a newer version alone, so that an older
 /// version can still be started.
-async fn migrate() -> anyhow::Result<()> {
-    let db = database(1).await?;
+async fn migrate(db: &PgPool) -> anyhow::Result<()> {
     let mut migrator = sqlx::migrate!("../../migrations");
-    migrator.set_ignore_missing(true).run(&db).await?;
+    migrator.set_ignore_missing(true).run(db).await?;
     tracing::info!("the database is up to date");
     Ok(())
 }

@@ -663,6 +663,168 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     Ok(())
 }
 
+/// Every row of every table.
+async fn all_rows(db: &PgPool) -> anyhow::Result<std::collections::BTreeMap<String, Vec<Value>>> {
+    let tables: Vec<String> = sqlx::query_scalar("SELECT table_name::text FROM information_schema.tables WHERE table_schema='public' AND table_name<>'_sqlx_migrations'")
+        .fetch_all(db)
+        .await?;
+    let mut all = std::collections::BTreeMap::new();
+    for table in tables {
+        let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT to_jsonb(t) FROM \"{table}\" t ORDER BY to_jsonb(t)::text"
+        )))
+        .fetch_all(db)
+        .await?;
+        all.insert(table, rows);
+    }
+    Ok(all)
+}
+
+/// The live database has changes 1 to 6. `migrate` and the first start leave every row as it is.
+#[tokio::test]
+async fn a_database_from_before_the_pods_keeps_every_row() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let server_of_tests = PgPool::connect(&database).await?;
+    let name = format!("before_the_pods_{}", uuid::Uuid::new_v4().simple());
+    let run = async |sql: String| {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&server_of_tests)
+            .await
+    };
+    run(format!("CREATE DATABASE {name}")).await?;
+    let options: sqlx::postgres::PgConnectOptions = database.parse()?;
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(options.database(&name))
+        .await?;
+    let old = sqlx::migrate!("../../migrations")
+        .iter()
+        .filter(|change| change.version <= 6)
+        .cloned()
+        .collect();
+    sqlx::migrate::Migrator::with_migrations(old)
+        .run(&db)
+        .await?;
+
+    let [owner, member, picture, draft, invite] =
+        std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+    let id = "from-before";
+    let link = format!("http://127.0.0.1/api/orgs/logos/{picture}");
+    let photo = "https://accounts.example/v1/photos/one.png";
+    let mut org = Organization::new(id.into(), "Before".into(), Some(link.clone()), now());
+    org.version = 9;
+    for uuid in [&owner, &member] {
+        org.members.insert(uuid.clone(), serde_json::from_value(json!({"uuid":uuid,"id":"c:test.before","kind":"carbon","display_name":"Member","pfp_url":photo,"org_id":id,"owner":uuid==&owner,"joined_at":now()}))?);
+    }
+    org.invites.insert(invite.clone(), serde_json::from_value(json!({"id":invite,"target":"new@example.test","handle":"new","invited_by":owner,"created_at":now(),"expires_at":now()+9999,"status":"pending"}))?);
+    insert_org(&db, &org).await?;
+    let mut image = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(8, 8).write_to(&mut image, image::ImageFormat::Png)?;
+    let image = image.into_inner();
+    for (logo, of) in [(&picture, Some(id)), (&draft, None)] {
+        sqlx::query("INSERT INTO organization_logos VALUES($1,$2,$3,'image/png',$4,8,8,$5)")
+            .bind(logo)
+            .bind(&owner)
+            .bind(of)
+            .bind(&image)
+            .bind(now())
+            .execute(&db)
+            .await?;
+    }
+    let others: [(&'static str, &str); 13] = [
+        (
+            "INSERT INTO operations VALUES('someone','key','hash','operation','pending',$1,1)",
+            "sealed answer",
+        ),
+        (
+            "INSERT INTO operation_steps VALUES('operation','create',$1)",
+            "sealed request",
+        ),
+        (
+            "INSERT INTO organization_reservations VALUES('half-made','operation',$1,1)",
+            &owner,
+        ),
+        (
+            "INSERT INTO organization_logo_reservations VALUES($1,'operation')",
+            &draft,
+        ),
+        (
+            "INSERT INTO organization_logo_upload_counts VALUES($1,1)",
+            &owner,
+        ),
+        (
+            "INSERT INTO invitations VALUES($1,'from-before','new@example.test','pending',9999999999)",
+            &invite,
+        ),
+        (
+            "INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,data) VALUES('from-before','made',1,'org.created',$1,'{\"a\":[1,null]}')",
+            &owner,
+        ),
+        (
+            "INSERT INTO outbox(event_key,org_id,kind,payload,next_at,created_at) VALUES('waiting',$1,'mail','{}',9999999999,1)",
+            id,
+        ),
+        (
+            "INSERT INTO service_state VALUES($1,'4711')",
+            "accounts_cursor",
+        ),
+        ("INSERT INTO subscriptions VALUES($1,1)", &owner),
+        (
+            "INSERT INTO accounts_event_inbox VALUES('event',$1,4712,'{}',false)",
+            id,
+        ),
+        (
+            "INSERT INTO people_invitations VALUES('sent',$1,'someone',NULL,1)",
+            &invite,
+        ),
+        ("INSERT INTO contacts_connections VALUES($1)", &owner),
+    ];
+    for (sql, value) in others {
+        sqlx::query(sql).bind(value).execute(&db).await?;
+    }
+    let before = all_rows(&db).await?;
+    assert_eq!(before.len(), 15);
+    for (table, rows) in &before {
+        assert!(!rows.is_empty(), "{table} has no row to compare");
+    }
+
+    // It must not start before `migrate`, and running that twice does no harm.
+    assert!(crate::check_migrated(&db).await.is_err());
+    for _ in 0..2 {
+        crate::migrate(&db).await?;
+        crate::check_migrated(&db).await?;
+        let mut after = all_rows(&db).await?;
+        after.retain(|table, _| before.contains_key(table));
+        assert_eq!(after, before);
+    }
+
+    // The start adds the message about the logo's new address, and changes nothing else.
+    let server = serve(db.clone(), live_accounts()).await?;
+    logos::announce(&server.app)
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
+    let client = server.client.with_token(&format!("live:{owner}"));
+    let view = client.organization(id).await?;
+    assert_eq!(view["members"].as_array().unwrap().len(), 2);
+    let shown = format!("http://127.0.0.1:8660/v1/logos/{picture}");
+    assert_eq!(view["org"]["logo_url"], shown.as_str());
+    let opened = reqwest::get(shown.replace("http://127.0.0.1:8660", &server.url)).await?;
+    assert_eq!(opened.status(), 200);
+    assert_eq!(opened.bytes().await?, image);
+    let mut after = all_rows(&db).await?;
+    after.retain(|table, _| before.contains_key(table));
+    let sent = after.get_mut("outbox").unwrap();
+    assert_eq!(sent.len(), 2);
+    sent.retain(|row| row["event_key"] == "waiting");
+    assert_eq!(after, before);
+
+    db.close().await;
+    run(format!("DROP DATABASE {name} WITH (FORCE)")).await?;
+    Ok(())
+}
+
 /// Accounts answers for the token "live:<uuid>" and calls every other one inactive.
 fn live_accounts() -> Router {
     Router::new()
