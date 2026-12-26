@@ -50,6 +50,13 @@ def ids(rows, name="uuid"):
 
 def work_done(org=None):
     """Everything that would grow if an operation were done twice."""
+    if org:
+        return db.rows("SELECT (SELECT count(*) FROM audit_events WHERE org_id=?) events,"
+                       "(SELECT count(*) FROM outbox WHERE org_id=?) outbox,"
+                       "(SELECT count(*) FROM organizations WHERE org_id=?) orgs,"
+                       "(SELECT count(*) FROM organization_logos WHERE org_id=?) logos,"
+                       "(SELECT max(state->>'version') FROM organizations WHERE org_id=?) version",
+                       org, org, org, org, org)[0]
     return db.rows("SELECT (SELECT count(*) FROM audit_events) events,(SELECT count(*) FROM outbox) outbox,"
                    "(SELECT count(*) FROM organizations) orgs,(SELECT count(*) FROM organization_logos) logos,"
                    "(SELECT max(state->>'version') FROM organizations WHERE org_id=?) version", org or "")[0]
