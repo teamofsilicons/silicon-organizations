@@ -35,7 +35,11 @@ once() { within 30 docker run --rm --name $P-once "$@"; }
 get() { within 10 docker exec $P-pg wget -qO- -T 8 "http://$P-1:8080$1"; }
 wait_until_ready() {
   local end=$((SECONDS + 60))
-  until get /readyz >/dev/null 2>&1; do [ $SECONDS -lt $end ] || fail "not ready within a minute"; sleep 0.25; done
+  until get /readyz >/dev/null 2>&1; do
+    [ "$(docker inspect $P-1 --format '{{.State.Running}}')" = true ] || fail "serve ended by itself"
+    [ $SECONDS -lt $end ] || fail "not ready within a minute"
+    sleep 0.25
+  done
 }
 say() { echo "[$SECONDS s] $*"; }
 
@@ -45,7 +49,8 @@ grep -q SILICON_ACCOUNTS_BACKEND_URL <<<"$said" || fail "serve did not name the 
 said=$(once "${copy[@]}" -e SILICON_TING_BACKEND_URL=https://backend.ting.teamofsilicons.com "$image" serve 2>&1) && fail "serve started with a live address"
 grep -q SILICON_TING_BACKEND_URL <<<"$said" || fail "serve did not name the live address: $said"
 say "on an empty database"
-if once "${copy[@]}" "$image" serve; then fail "serve started on an empty database"; fi
+said=$(once "${copy[@]}" "$image" serve 2>&1) && fail "serve started on an empty database"
+grep -q "migrate" <<<"$said" || fail "serve did not say that migrate is missing: $said"
 say "migrate twice"
 for _ in 1 2; do once "${copy[@]}" "$image" migrate || fail "migrate"; done
 say "serve"

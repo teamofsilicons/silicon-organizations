@@ -667,6 +667,15 @@ fn only_production_reaches_live_services_without_being_told() {
     for environment in ["production", "development"] {
         assert!(check_practice(environment, |_| None).is_ok());
     }
+    // Contacts takes the same addresses as the others, but no path.
+    assert!(contacts::origin("http://contacts.localhost:8080").is_ok());
+    for wrong in ["http://contacts.example", "https://contacts.example/v1"] {
+        let refused = contacts::origin(wrong).unwrap_err().to_string();
+        assert!(
+            refused.contains("SILICON_CONTACTS_BACKEND_URL"),
+            "{refused}"
+        );
+    }
 }
 
 async fn database(connections: u32) -> anyhow::Result<PgPool> {

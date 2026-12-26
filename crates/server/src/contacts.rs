@@ -15,17 +15,13 @@ pub fn routes() -> Router<App> {
 }
 
 pub fn origin(input: &str) -> anyhow::Result<reqwest::Url> {
-    let url = reqwest::Url::parse(input)?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let address = endpoints::address(input)
+        .map_err(|e| anyhow::anyhow!("{}: {}", endpoints::CONTACTS_BACKEND.env, e.message))?;
+    let url = reqwest::Url::parse(&address)?;
     anyhow::ensure!(
-        url.has_host()
-            && (url.scheme() == "https" || (local && url.scheme() == "http"))
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "Invalid Silicon Contacts origin"
+        url.path() == "/",
+        "{} must be an address without a path.",
+        endpoints::CONTACTS_BACKEND.env
     );
     Ok(url)
 }
