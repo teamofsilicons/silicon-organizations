@@ -193,7 +193,7 @@ pub async fn enroll(app: &App, uuid: &str, token: &str) -> ApiResult<()> {
         .into());
     }
     sqlx::query("INSERT INTO subscriptions(uuid,registered_at) VALUES($1,$2) ON CONFLICT(uuid) DO UPDATE SET registered_at=$2").bind(uuid).bind(now()).execute(&app.db).await?;
-    sqlx::query("UPDATE outbox SET next_at=0 WHERE kind='notification' AND status='pending' AND payload->>'recipient'=$1").bind(uuid).execute(&app.db).await?;
+    sqlx::query("UPDATE outbox SET next_at=0 WHERE kind IN ('notification','invite_notification') AND status='pending' AND payload->>'recipient'=$1").bind(uuid).execute(&app.db).await?;
     Ok(())
 }
 pub async fn drain_authority(app: &App, op: &str) -> ApiResult<()> {

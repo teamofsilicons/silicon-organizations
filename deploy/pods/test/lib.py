@@ -310,7 +310,11 @@ def quoted(value):
 # A notification waits until its recipient has opened Organizations once, because that registers the
 # recipient with Ting. A logo's address, told 10 minutes after a start, may wait too.
 SENDABLE = """FROM outbox WHERE status='pending' AND NOT (kind='projection' AND next_at>extract(epoch FROM now())+60)
- AND NOT (kind='notification' AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.uuid=payload->>'recipient'))"""
+ AND NOT (kind IN ('notification','invite_notification') AND payload->>'recipient' IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.uuid=payload->>'recipient'))
+ AND NOT (kind='invite_notification' AND NOT EXISTS(
+          SELECT 1 FROM invitations i
+          WHERE i.id=payload->>'invite' AND i.status='pending' AND i.expires_at>extract(epoch FROM now())))"""
 
 
 def waiting(db):

@@ -660,7 +660,11 @@ pub(super) async fn action_as(
             mail,
         )
         .await?;
-        enqueue(&mut tx,Some(&org_id),"invite_notification",&format!("{}:invite-ting",op.id),json!({"invite":id,"org_name":org.name,"data":{"invite":id,"handle":i.handle,"url":format!("{}/invites/{}",app.config.public_url,id)}})).await?;
+        let mut notification = json!({"invite":id,"org_name":org.name,"data":{"invite":id,"handle":i.handle,"url":format!("{}/invites/{}",app.config.public_url,id)}});
+        if let Some(uuid) = input.get("account_uuid") {
+            notification["recipient"] = uuid.clone();
+        }
+        enqueue(&mut tx,Some(&org_id),"invite_notification",&format!("{}:invite-ting",op.id),notification).await?;
         out.response["acceptance_url"] = url.into();
     }
     if action == "invite_cancel" {
