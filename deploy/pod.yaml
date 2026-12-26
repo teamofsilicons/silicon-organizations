@@ -39,6 +39,7 @@ scale: { min: 1, max: 1, cpu_percent: 70 }
 update: stop_first         # until the two copies test has passed on GitHub, see deploy/pods/README.md
 max_request_mb: 2          # a logo
 max_request_seconds: 60    # a change may wait for Accounts
+stop_seconds: 30           # it takes requests for 5 more seconds, and ends after 23 in any case
 live_connections: true     # event streams, silent for at most 10 seconds
 jobs: []                   # the server times its own work, once for all copies
 data_today: postgres on the server

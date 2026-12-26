@@ -12,4 +12,3 @@ understanding
 **/__pycache__
 **/.env*
 **/*.dump
-rust-toolchain.toml
