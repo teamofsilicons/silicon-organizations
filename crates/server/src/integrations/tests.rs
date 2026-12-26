@@ -825,16 +825,18 @@ async fn a_database_from_before_the_pods_keeps_every_row() -> anyhow::Result<()>
     Ok(())
 }
 
-/// Accounts answers for the token "live:<uuid>" and calls every other one inactive.
+/// Accounts answers for the tokens "live:<uuid>", a work account, and "personal:<uuid>". It calls
+/// every other one inactive.
 fn live_accounts() -> Router {
     Router::new()
         .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
-            let uuid = body.strip_prefix("token=live%3A").map(str::to_owned);
+            let uuid = body.strip_prefix("token=live%3A").or(body.strip_prefix("token=personal%3A"));
             Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
         }))
         .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
-            let uuid = body["access_token"].as_str().unwrap().trim_start_matches("live:").to_owned();
-            Json(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Owner"}))
+            let (kind, uuid) = body["access_token"].as_str().unwrap().split_once(':').unwrap();
+            let id = if kind == "personal" { "c:test" } else { "c:test.example" };
+            Json(json!({"uuid":uuid,"id":id,"kind":"carbon","display_name":"Owner"}))
         }))
 }
 async fn insert_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
@@ -1027,7 +1029,6 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
     Ok(())
 }
 
-/// Changes wait for Accounts with an open transaction, and need a second connection for a moment.
 #[tokio::test]
 async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
@@ -1073,9 +1074,11 @@ async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
     ] {
         let mut body = body.clone();
         body[field] = wrong;
+        // Only a personal account creates organizations.
+        let who = if path == "orgs" { "personal" } else { "live" };
         let answer = reqwest::Client::new()
             .request(method.parse()?, format!("{}/v1/{path}", server.url))
-            .bearer_auth(format!("live:{owner}"))
+            .bearer_auth(format!("{who}:{owner}"))
             .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
             .json(&body)
             .send()
@@ -1128,6 +1131,7 @@ async fn a_repeated_answer_is_the_same_and_holds_nothing_unknown() -> anyhow::Re
     Ok(())
 }
 
+/// Changes wait for Accounts with an open transaction, and need a second connection for a moment.
 #[tokio::test]
 async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
