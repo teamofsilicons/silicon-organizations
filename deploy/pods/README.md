@@ -21,6 +21,10 @@ The image holds one program, `/server`, for ARM Linux:
 4. `/healthz` says that the program runs. `/readyz` says that its database answers. No other service can make it fail.
 5. On `SIGTERM`, `/readyz` says no, live views are sent to another copy, and no new background work starts. New requests are still taken for 5 seconds, running ones may finish, and after 23 seconds it ends in any case. A change that was cut off is finished when the caller sends it again with the same key.
 
+## What is missing for two copies
+
+The two copies test has not passed on GitHub yet. Until it has, `pod.yaml` asks for one copy, and an update stops the old one before it starts the new one.
+
 ## Run two copies on your computer
 
 You need Docker.
@@ -40,5 +44,5 @@ The settings are in [`.env.example`](../../.env.example) and [`pod.yaml`](../pod
 - **A copy never guesses a live address.** Only `ORGANIZATIONS_ENVIRONMENT=production` uses the live services by itself. The image says `practice`: then `serve` names the first address that is missing or live, and stops. So copied data cannot send real people anything.
 - **One copy makes at most 3 changes at the same time.** It opens `ORGANIZATIONS_DATABASE_CONNECTIONS` connections, 5 by default. One listens for changes, one is always free for short questions, and the other 3 are for changes, which keep theirs while they wait for Accounts. More changes wait up to 20 seconds for their turn and then get `503 server_busy`. If that shows up, raise `ORGANIZATIONS_DATABASE_CONNECTIONS` first (each one more is one more change at a time), or the number of copies. PostgreSQL must allow the connections of all copies together, and twice as many during a release.
 - **128 open live views and 2 pictures at once are limits of one copy.** They protect its own memory, so ten copies allow ten times as many.
-- **Going back to the version before this one.** That version refuses to start on a database that has change 7 (`live_tickets`), because it does not know it. Remove that one line first: `DELETE FROM _sqlx_migrations WHERE version = 7`. The table itself can stay. Later versions do not have this problem.
+- **Going back to the version before this one.** It keeps running while and after `migrate` runs, but refuses to *start* on a database with change 7, because it does not know it. Remove its line first: `DELETE FROM _sqlx_migrations WHERE version = 7`. The table it made can stay, and `migrate` adds the line again. Later versions do not have this problem.
 - **The data must move with its key.** Today PostgreSQL runs on the app's own server. Stop the old server before the last copy, and keep `ORGANIZATIONS_SESSION_KEY` the same: saved answers cannot be opened with another one.

@@ -2,7 +2,7 @@
 
 Use sibling checkouts of `silicon-accounts` and `silicon-organizations`. The stack uses only local synthetic identities, its own PostgreSQL cluster, local provider/email mocks, and a current Accounts-compatible Ting checkout. Do not use `silicon-accounts/scripts/dev-live.sh`: it targets production.
 
-Prerequisites: the pinned Rust toolchain, Node 24 or newer, pnpm, Python 3.11 or newer, and PostgreSQL 16. Set `PG_BIN` when PostgreSQL's binaries are not under `/opt/homebrew/opt/postgresql@16/bin`. Set `SILICON_ACCOUNTS_DIR` when Accounts is not a sibling checkout.
+Prerequisites: the pinned Rust toolchain, Node 24 or newer, pnpm, Python 3.11 or newer, and PostgreSQL 18. Set `PG_BIN` to its binaries, such as `/opt/homebrew/opt/postgresql@18/bin`: without it `scripts/dev.py` still uses version 16, because a local database made by 16 cannot be opened by 18. Set `SILICON_ACCOUNTS_DIR` when Accounts is not a sibling checkout.
 
 From the Organizations repository:
 

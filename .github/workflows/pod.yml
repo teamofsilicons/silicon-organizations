@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_DB: organizations_test
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -39,13 +39,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy -p silicon-organizations-server -p silicon-organizations --all-targets --locked -- -D warnings
+        timeout-minutes: 15
       - run: cargo test --workspace --locked
+        timeout-minutes: 15
       - name: Build the image
+        timeout-minutes: 15
         run: docker build -t organizations-pod .
       - name: Try the image
-        run: bash deploy/pods/try-image.sh
+        timeout-minutes: 5
+        run: bash deploy/pods/try-image.sh organizations-pod
       - name: Every call of the API
+        timeout-minutes: 15
         run: bash deploy/pods/test/run.sh organizations-pod
       - name: Two copies
-        if: hashFiles('deploy/pods/two-copies.sh') != ''
-        run: bash deploy/pods/two-copies.sh
+        timeout-minutes: 15
+        run: bash deploy/pods/two-copies.sh organizations-pod

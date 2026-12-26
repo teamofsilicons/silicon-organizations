@@ -35,7 +35,8 @@ optional:                  # the addresses are not here: a copy without them mus
   - SILICON_ACCOUNTS_URL
 calls: [accounts, contacts, apps, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
-scale: { min: 2, max: 6, cpu_percent: 70 }   # always two: most other backends ask this one
+scale: { min: 1, max: 1, cpu_percent: 70 }
+update: stop_first         # until the two copies test has passed on GitHub, see deploy/pods/README.md
 max_request_mb: 2          # a logo
 max_request_seconds: 60    # a change may wait for Accounts
 live_connections: true     # event streams, silent for at most 10 seconds
