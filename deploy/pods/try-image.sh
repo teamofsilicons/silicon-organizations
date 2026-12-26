@@ -25,8 +25,9 @@ if docker run --rm "${copy[@]}" organizations-pod serve; then fail "serve starte
 for _ in 1 2; do docker run --rm "${copy[@]}" organizations-pod migrate || fail "migrate"; done
 docker run -d --name $P-1 "${copy[@]}" organizations-pod serve >/dev/null
 for _ in $(seq 60); do get /readyz >/dev/null 2>&1 && break; sleep 0.25; done
-echo "/readyz $(get /readyz || fail "not ready")"
-echo "/healthz $(get /healthz || fail "not alive")"
+ready=$(get /readyz) || fail "not ready"
+alive=$(get /healthz) || fail "not alive"
+echo "/readyz $ready, /healthz $alive"
 sleep 5
 docker stats --no-stream --format 'idle: {{.MemUsage}}, {{.CPUPerc}} CPU, {{.PIDs}} threads' $P-1
 # Without its database it is alive but not ready, and comes back by itself.

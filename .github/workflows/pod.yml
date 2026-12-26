@@ -44,6 +44,8 @@ jobs:
         run: docker build -t organizations-pod .
       - name: Try the image
         run: bash deploy/pods/try-image.sh
+      - name: Every call of the API
+        run: bash deploy/pods/test/run.sh organizations-pod
       - name: Two copies
         if: hashFiles('deploy/pods/two-copies.sh') != ''
         run: bash deploy/pods/two-copies.sh
