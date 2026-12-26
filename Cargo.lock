@@ -2611,7 +2611,8 @@ dependencies = [
 [[package]]
 name = "silicon-accounts-client"
 version = "0.10.0"
-source = "git+https://github.com/teamofsilicons/silicon-accounts?rev=595da90ad98bf89e1e59ab2104083524ed0bb684#595da90ad98bf89e1e59ab2104083524ed0bb684"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "554a878bf4c210b0fa9e1779db9088f3d4455b83963a3eabcdb1a7ab7538e94b"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2633,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-organizations"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "fs2",
@@ -2647,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-organizations-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "reqwest 0.13.5",
  "serde",
@@ -2659,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-organizations-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2672,7 +2673,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-organizations-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

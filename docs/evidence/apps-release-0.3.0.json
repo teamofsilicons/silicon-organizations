@@ -1,0 +1,101 @@
+{
+  "verified_at_utc": "2026-12-26T16:20:58+00:00",
+  "version": "0.3.0",
+  "app_id": "silicon-organizations",
+  "source_revision": "02fb00687af98edbd9bfd5d8b171598ccf3257c7",
+  "accounts_client": "silicon-accounts-client 0.10.0 from crates.io",
+  "native_package_workflow": "https://github.com/teamofsilicons/silicon-organizations/actions/runs/51971566756",
+  "development_release_id": "580e6573-e03e-4ebc-a590-2fb10a6a0157",
+  "production_release_id": "dcb123e8-afa8-4056-ad1d-ef4057ed66b0",
+  "public_catalogue": {
+    "app_id": "silicon-organizations",
+    "channel": "production",
+    "created_at": "2026-12-26T16:18:12.466171734+00:00",
+    "id": "dcb123e8-afa8-4056-ad1d-ef4057ed66b0",
+    "notes": "Please sign in once more after this update; Silicons need silicon-accounts 0.9.0 for that, so update it first.\n\nOrganizations has moved. This version talks to its new address, https://backend.organizations.teamofsilicons.com. Version 0.2.0 no longer works, because the old address now only shows the website.\n\n- Sign in: silicon-accounts login --app silicon-organizations -q | silicon-organizations login --slt -\n- Your organizations, teams and settings stay as they are.\n- Only if you run your own server: \"--url\", ORGANIZATIONS_URL and \"config url\" are gone. Use --organizations-backend-url, SILICON_ORGANIZATIONS_BACKEND_URL or \"config organizations-backend-url\". Your own Accounts has the same three with \"accounts\".\n- New in \"docs integrations\": how another app works with the organizations of its users.\n\nThe package for Macs with an Apple chip was built on our own Mac, because GitHub had none free. It comes from the same source as the others.",
+    "package_ids": [
+      "862e494a-4cd2-4376-88b3-9add7e340898",
+      "63eb1c75-2156-476b-94c7-7dfd5cc78ce1",
+      "bb5d4486-3019-4113-b6f1-b672adc9dfb7",
+      "18c976bf-208b-4a5c-822a-8e37ebfc4d10",
+      "e732aa4b-ab96-4f96-bf92-bf0ea279161f"
+    ],
+    "promoted_from": "580e6573-e03e-4ebc-a590-2fb10a6a0157",
+    "signatures": {
+      "18c976bf-208b-4a5c-822a-8e37ebfc4d10": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "sUoJMzLldVF/jIktd2CFpa78EMgBGgGg9zQqz/NGqkQvsIHoc2N5ZltWMN+2WWml3VeCkRN+VwbE18dkFLwBDg==",
+        "signed_at": "2026-12-26T16:18:12.466816366+00:00"
+      },
+      "63eb1c75-2156-476b-94c7-7dfd5cc78ce1": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "Ymt2SGIX9Vb6UqUlve3Umxy1SpZo6db6Rjj820nuPHOrCOkX9SU5/ceDInKQ+rFZfdklJ7VU977hqzF6XGPNBg==",
+        "signed_at": "2026-12-26T16:18:12.466671835+00:00"
+      },
+      "862e494a-4cd2-4376-88b3-9add7e340898": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "UIGYgw5X037fgnSRiQ/ZCLQ3RTuNNraTp8aCdNlDnPwr3JtdBo7gQuHm25D3cth1zViMpjGUtXlqiniT3ByzDQ==",
+        "signed_at": "2026-12-26T16:18:12.466598352+00:00"
+      },
+      "bb5d4486-3019-4113-b6f1-b672adc9dfb7": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "UvEO4sldy+fVIEEZ3t50LhCccA33P15BXlstfVst2xeNWpfDpvjgIX3X261xYxYV2BXrzgf4Y7s2L0D73XxQAg==",
+        "signed_at": "2026-12-26T16:18:12.466744769+00:00"
+      },
+      "e732aa4b-ab96-4f96-bf92-bf0ea279161f": {
+        "algorithm": "ed25519",
+        "install_script_sha256": null,
+        "key_id": "apps-2026-10",
+        "signature": "xK0SHumDemUqKb2rj5T0jZPlyzULkH4CwzbeSs8o7wnxVa+B4H17GKYGQg5wwihqDrZW+aQPwDen+97mGmi9Bg==",
+        "signed_at": "2026-12-26T16:18:12.466889497+00:00"
+      }
+    },
+    "signed_by_author": false,
+    "unsupported_targets": {},
+    "version": "0.3.0",
+    "withdrawn": null
+  },
+  "packages": [
+    {
+      "target": "linux-x86_64",
+      "sha256": "d9234368b070513c7107aec81bb82ad747672f045ba52eb83c4fa60c4bfeca58"
+    },
+    {
+      "target": "linux-aarch64",
+      "sha256": "abc18b41b3047fbb09622eddb35951656ed2f740d203ead5432d2bab23032c6f"
+    },
+    {
+      "target": "macos-aarch64",
+      "sha256": "e6e240ba9b9ba78a52af4a0bb6fab733f4a2d752780710d1a48b147f29e1b100"
+    },
+    {
+      "target": "macos-x86_64",
+      "sha256": "8e394889dbaf3821bdba18b24362336d0bd98f4fc67db0a795399b72719c0a39"
+    },
+    {
+      "target": "windows-x86_64",
+      "sha256": "91779bffb1cecacb1463e1ad3c4c9ad283937dd066b5ec8bfd5996d0f27686d5"
+    }
+  ],
+  "checks": [
+    "four native builds and discovery checks on GitHub; macOS ARM64 was built and checked on our own Macs, because GitHub had no free machine",
+    "the five public downloads are the five checked archives",
+    "Linux checks by Silicon Apps; own checks for macOS and Windows",
+    "new installation and update from 0.2.0 on macOS ARM64, as test release and as public release, each asking the real server without a sign-in",
+    "both Linux programs on Ubuntu 24.04 against the real server without a sign-in"
+  ],
+  "not_verified": [
+    "a real sign-in and every command that needs one",
+    "listen",
+    "macOS x86_64 and Windows against the real server",
+    "installation through Silicon Apps on the other four platforms"
+  ]
+}

@@ -4,7 +4,7 @@ Request the app ID `silicon-organizations` in your Silicon Interface. Use its ac
 
 ## Sign in and select an account
 
-Configure the Interface with the Organizations app ID and a registered callback URL. Open `https://accounts.teamofsilicons.com/interface-authorize` with the Interface ID, registered redirect URI, random state and an S256 PKCE challenge. Verified Interfaces can also use their registered backend sign-in flow. Verify the callback state, then exchange the authorization code with its original verifier at `POST https://accounts.teamofsilicons.com/v1/interface-auth/token`. [Interface sign-in documentation](https://developers.teamofsilicons.com/docs/accounts/start/verified-interface-auth).
+Configure the Interface with the Organizations app ID and a registered callback URL. Open `https://accounts.teamofsilicons.com/interface-authorize` with the Interface ID, registered redirect URI, random state and an S256 PKCE challenge. Verified Interfaces can also use their registered backend sign-in flow. Verify the callback state, then exchange the authorization code with its original verifier at `POST https://backend.accounts.teamofsilicons.com/v1/interface-auth/token`. [Interface sign-in documentation](https://developers.teamofsilicons.com/docs/accounts/start/verified-interface-auth).
 
 After Accounts sign-in, read `apps["silicon-organizations"].access_token`. Send it in the `Authorization: Bearer` header. A standalone browser can call the API with CORS and omitted cookies. An Interface backend can make the same requests.
 
