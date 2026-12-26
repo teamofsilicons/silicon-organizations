@@ -32,7 +32,7 @@ is() { [ "$(docker inspect -f "$2" $n-copy-"$1")" = "$3" ]; }
 for c in 1 2; do
   two host start "copy $c has a read-only disk" "$(yes_if is $c '{{.HostConfig.ReadonlyRootfs}}' true)"
   two host start "copy $c has 128 MB" "$(yes_if is $c '{{.HostConfig.Memory}}' 134217728)"
-  user=$(docker top $n-copy-$c -eo uid,comm | awk 'NR==2 {print $1}')
+  user=$(docker top $n-copy-$c -eo pid,uid,comm | awk 'NR==2 {print $2}')
   two host start "copy $c does not run as root" "$(yes_if [ "$user" != 0 ])" "user $user"
 done
 
