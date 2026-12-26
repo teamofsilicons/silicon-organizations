@@ -720,11 +720,18 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
     let sent = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
     let received = sent.clone();
     let accounts = live_accounts().fallback(move |uri: axum::http::Uri, body: String| {
-        let body = serde_json::from_str(&body).unwrap_or(Value::Null);
-        received.lock().unwrap().push((uri.path().into(), body));
+        let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        if body["version"].is_i64() {
+            received.lock().unwrap().push((uri.path().into(), body));
+        }
         async { Json(json!({})) }
     });
     let server = serve(db.clone(), accounts).await?;
+    let update = async |client: &OrganizationsClient, id: &str, mut body: Value| {
+        body["action"] = "update".into();
+        let key = uuid::Uuid::new_v4().to_string();
+        client.action(id, &body, &key).await
+    };
     let failed = |e: ApiError| anyhow::anyhow!("{:?}", e.0);
     let owner = uuid::Uuid::new_v4().to_string();
     let (old, new) = (
@@ -779,8 +786,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
             if let Some(logo_url) = logo_url {
                 body["logo_url"] = logo_url.as_str().into();
             }
-            let key = uuid::Uuid::new_v4().to_string();
-            let view = client.update(&id, &body, &key).await?;
+            let view = update(&client, &id, body).await?;
             assert_eq!(view["org"]["logo_url"], shown);
             let state = saved(&db, &id).await?;
             if before.is_empty() {
@@ -850,8 +856,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
             .await?;
         let fresh = uploaded["id"].as_str().unwrap().to_owned();
         assert_eq!(uploaded["logo_url"], format!("{new}{fresh}"));
-        let key = uuid::Uuid::new_v4().to_string();
-        let view = client.update(&id, &json!({"logo_id":fresh}), &key).await?;
+        let view = update(&client, &id, json!({"logo_id":fresh})).await?;
         assert_eq!(view["org"]["logo_url"], format!("{new}{fresh}"));
         let state = saved(&db, &id).await?;
         assert_eq!(older_version_finds(&state["logo_url"]), Some(&*fresh));
@@ -893,9 +898,8 @@ async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Resu
         let client = client.clone();
         work.push(tokio::spawn(async move {
             let key = uuid::Uuid::new_v4().to_string();
-            let changed = client
-                .update(&id, &json!({"logo_id":picture}), &key)
-                .await?;
+            let change = json!({"action":"update","logo_id":picture});
+            let changed = client.action(&id, &change, &key).await?;
             let read = client.organization(&id).await?;
             assert_eq!(changed["org"]["logo_url"], read["org"]["logo_url"]);
             anyhow::Ok(())
