@@ -1,9 +1,10 @@
 #!/bin/bash
 # Two copies of the server from the same image, side by side on one database. It needs Docker, nothing else:
 #
-#   bash deploy/pods/two-copies.sh [IMAGE]
+#   bash deploy/pods/two-copies.sh [IMAGE [OLDER_IMAGE]]
 #
-# Without IMAGE it builds organizations-pod. It checks that
+# Without IMAGE it builds organizations-pod. With OLDER_IMAGE copy 1 runs that one, as during a release: the
+# database is brought up to date first, then both versions work on it at the same time. It checks that
 #   1  what one copy saves, the other reads at once
 #   2  a change through one copy reaches live views on the other
 #   3  mails, notifications, ended votes and Accounts' events are handled once
@@ -11,7 +12,14 @@
 #   5  after a restart with nothing kept, everything is still there
 # The result is printed per point. The exit code is not zero if one check failed.
 given="${1:-}"
+older="${2:-}"
 . "$(dirname "$0")/test/pods.sh" "${given:-organizations-pod}"
+newer=$image
+copy() {
+  image=$newer
+  [ -z "$older" ] || [ "$1" != 1 ] || image=$older
+  server $n-copy-"$1" "$1" serve
+}
 world "$given"
 two() { test_program two_copies.py "$@"; }
 yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
