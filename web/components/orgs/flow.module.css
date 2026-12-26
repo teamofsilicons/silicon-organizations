@@ -25,7 +25,8 @@
 .logoPreview img { width: 100%; height: 100%; object-fit: contain; }
 .logoActions { display: grid; min-width: 0; gap: var(--space-tight); }
 .buttons { display: flex; flex-wrap: wrap; gap: var(--space-related); }
-.hint svg { display: inline; vertical-align: -1px; }
+.hint:has(> svg) { display: flex; align-items: center; gap: var(--space-tight); }
+.hint svg { flex: none; }
 .url { color: var(--text-secondary); font: var(--small); }
 .url summary { width: fit-content; cursor: pointer; }
 .url > div { display: flex; align-items: flex-end; gap: var(--space-related); margin-top: var(--space-related); }

@@ -275,7 +275,7 @@ export function AddMember({
                   aria-expanded={advanced}
                   onClick={() => setAdvanced(!advanced)}
                 >
-                  {advanced ? "Hide" : "Set"} member app access
+                  {`${advanced ? "Hide" : "Set"} member app access`}
                 </Button>
               </div>
             ) : null}
