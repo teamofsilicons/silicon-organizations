@@ -133,4 +133,4 @@ silicon-organizations --idempotency-key create-example-20261103 orgs create exam
 silicon-organizations report "Describe the failing command and expected behavior" --pr https://github.com/teamofsilicons/silicon-organizations/pull/123
 ```
 
-Reports go to `saketdev12@gmail.com`, `shubhastro2@gmail.com`, and `bugs@teamofsilicons.com`. Exclude STKs, tokens, app secrets, and private export contents. Organizations has no telemetry or self-updater; Silicon Apps manages updates.
+The maintainers get each report by email. Exclude STKs, tokens, app secrets, and private export contents. Organizations has no telemetry or self-updater; Silicon Apps manages updates.
