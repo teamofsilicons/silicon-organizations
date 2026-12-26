@@ -12,13 +12,18 @@ async function proxy(request: Request, context: Context) {
         !/^[a-zA-Z0-9_.-]+$/.test(segment),
     ) ||
     ["internal", "auth", "dev"].includes(path[0] ?? "") ||
-    // Pages load logos and open live updates on the backend itself.
-    (request.method === "GET" &&
-      (path[0] === "logos" || (path[0] === "orgs" && path[2] === "events")))
+    // Pages open live updates on the backend itself.
+    (request.method === "GET" && path[0] === "orgs" && path[2] === "events")
   )
     return Response.json(
       { error: { message: "This endpoint is unavailable in the browser." } },
       { status: 404 },
+    );
+  // The backend serves logos now. Other apps may have saved a link to one from before.
+  if (request.method === "GET" && path[0] === "logos" && path.length === 2)
+    return Response.redirect(
+      new URL(`/v1/logos/${path[1]}`, organizationsBackend()),
+      307,
     );
   if (!["GET", "HEAD"].includes(request.method) && !sameOrigin(request))
     return Response.json(
