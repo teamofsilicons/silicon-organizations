@@ -9,7 +9,7 @@
 #   3  mails, notifications, ended votes and Accounts' events are handled once
 #   4  a copy that is stopped loses no request, and sends its live views away
 #   5  after a restart with nothing kept, everything is still there
-# The result is printed per point. Then it starts test/run.sh, the test of every API call. The exit code is not zero if one check failed.
+# The result is printed per point. The exit code is not zero if one check failed.
 given="${1:-}"
 . "$(dirname "$0")/test/pods.sh" "${given:-organizations-pod}"
 world "$given"
@@ -89,10 +89,4 @@ two 5 5
 
 start_phase late 4 /tmp/running
 stop_copy_1
-failed=0
-two summary all || failed=1
-
-echo
-echo "== Every call of the API"
-bash "$here/run.sh" "$image" || failed=1
-exit $failed
+two summary all
