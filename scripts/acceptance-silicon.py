@@ -35,7 +35,7 @@ def signup(b,email):
 def login_silicon(account,stk):return must(public.request('/v1/silicons/login',{'id':account['id'],'stk':stk}))
 def slt(token,target=None):return must(public.request('/v1/me/short-lived-tokens',{'app_id':'silicon-organizations',**({'account_uuid':target} if target else {})},bearer=token),201)['slt']
 def cli(home,args,secret=None,expected=0,key=None):
- command=[str(ROOT/'target/debug/silicon-organizations'),'--url',ORGAPI,'--home',str(home),'--json']
+ command=[str(ROOT/'target/debug/silicon-organizations'),'--organizations-backend-url',ORGAPI,'--home',str(home),'--json']
  if key:command+=['--idempotency-key',key]
  result=subprocess.run(command+args,input=secret,text=True,capture_output=True,timeout=90)
  assert result.returncode==expected,('CLI status',result.returncode,'expected',expected,'command',args[:2],'error',result.stderr[:350])

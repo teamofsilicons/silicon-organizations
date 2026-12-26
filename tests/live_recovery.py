@@ -115,11 +115,13 @@ def run():
     proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 8769), Proxy)
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     env = {**os.environ, "ORGANIZATIONS_BIND": "127.0.0.1:8760", "ORGANIZATIONS_DATABASE_URL": "postgres://postgres@127.0.0.1:5548/" + database,
-           "ORGANIZATIONS_ACCOUNTS_URL": "http://localhost:8769", "ORGANIZATIONS_APP_SECRET": runtime["organizations_secret"],
-           "ORGANIZATIONS_SESSION_KEY": runtime["organizations_session_key"], "ORGANIZATIONS_PUBLIC_URL": "http://localhost:8661",
-           "ORGANIZATIONS_TING_URL": "http://localhost:8662", "ORGANIZATIONS_APPS_URL": "http://localhost:8656", "ORGANIZATIONS_DELIVERY": "live"}
+           "SILICON_ACCOUNTS_BACKEND_URL": "http://localhost:8769", "ORGANIZATIONS_APP_SECRET": runtime["organizations_secret"],
+           "ORGANIZATIONS_SESSION_KEY": runtime["organizations_session_key"], "SILICON_ORGANIZATIONS_URL": "http://localhost:8661",
+           "SILICON_TING_BACKEND_URL": "http://localhost:8662", "SILICON_APPS_BACKEND_URL": "http://localhost:8656", "ORGANIZATIONS_DELIVERY": "live"}
     process = None
     log = open(DEV / "recovery-api.log", "ab", opener=lambda name, flags: os.open(name, flags, 0o600))
+
+    subprocess.run([str(ROOT / "target/debug/organizations-api"), "migrate"], cwd=ROOT, env=env, check=True, stdout=log, stderr=log)
 
     def start():
         process = subprocess.Popen([str(ROOT / "target/debug/organizations-api")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -227,7 +229,7 @@ def run():
         # repeated command recovers after failure without users copying any key.
         cli_home = DEV / ("recovery-cli-" + suffix)
         cli_home.mkdir(mode=0o700)
-        cli_base = [str(ROOT / "target/debug/silicon-organizations"), "--home", str(cli_home), "--url", api.O, "--json"]
+        cli_base = [str(ROOT / "target/debug/silicon-organizations"), "--home", str(cli_home), "--organizations-backend-url", api.O, "--json"]
         slt = api.ok(api.A, "/v1/me/short-lived-tokens", {"app_id": api.APP, "account_uuid": work["uuid"]}, first_party)["slt"]
         login = subprocess.run(cli_base + ["login", "--slt", "-"], input=slt, capture_output=True, text=True)
         check("CLI signs in using a private stdin-only grant", login.returncode == 0)

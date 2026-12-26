@@ -3,7 +3,10 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use fs2::FileExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use silicon_organizations_client::{DEFAULT_URL, MAX_LOGO_BYTES, OrganizationsClient};
+use silicon_organizations_client::{
+    MAX_LOGO_BYTES, OrganizationsClient,
+    endpoints::{ACCOUNTS, ACCOUNTS_BACKEND, ORGANIZATIONS, ORGANIZATIONS_BACKEND, address},
+};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -19,8 +22,12 @@ use std::{
 struct Cli {
     #[arg(long, global = true)]
     json: bool,
-    #[arg(long, global = true, env = "ORGANIZATIONS_URL")]
-    url: Option<String>,
+    /// Organizations backend to call [env: SILICON_ORGANIZATIONS_BACKEND_URL]
+    #[arg(long, global = true, value_name = "URL")]
+    organizations_backend_url: Option<String>,
+    /// Your company's own Accounts backend [env: SILICON_ACCOUNTS_BACKEND_URL]
+    #[arg(long, global = true, value_name = "URL")]
+    accounts_backend_url: Option<String>,
     #[arg(long, global = true, env = "SILICON_HOME")]
     home: Option<PathBuf>,
     #[arg(long, global = true)]
@@ -45,7 +52,7 @@ enum Command {
     Whoami,
     /// Keep an org view current through its own Ting receiver. Emits ready/refresh hints; Ctrl-C closes it.
     Listen { org: String },
-    /// Store service URL or a different existing home directory.
+    /// Store service addresses or a different existing home directory.
     Config {
         #[command(subcommand)]
         command: Config,
@@ -142,8 +149,17 @@ enum Login {
 }
 #[derive(Subcommand)]
 enum Config {
-    Home { location: PathBuf },
-    Url { url: String },
+    Home {
+        location: PathBuf,
+    },
+    /// Save the Organizations backend to call.
+    OrganizationsBackendUrl {
+        url: String,
+    },
+    /// Save your company's own Accounts backend.
+    AccountsBackendUrl {
+        url: String,
+    },
     Show,
 }
 #[derive(Subcommand)]
@@ -576,11 +592,18 @@ async fn run() -> AnyResult<()> {
     let store = dir(&selected)?;
     let config_path = store.join("config.json");
     let config = load(&config_path);
-    let url = cli
-        .url
-        .clone()
-        .or_else(|| config["url"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| DEFAULT_URL.into());
+    let url = ORGANIZATIONS_BACKEND
+        .resolve(
+            cli.organizations_backend_url.as_deref(),
+            config["organizations_backend_url"].as_str(),
+        )
+        .map_err(|e| e.message)?;
+    let accounts = ACCOUNTS_BACKEND
+        .resolve(
+            cli.accounts_backend_url.as_deref(),
+            config["accounts_backend_url"].as_str(),
+        )
+        .map_err(|e| e.message)?;
     let client = OrganizationsClient::new(&url)?;
     let lock = OpenOptions::new()
         .create(true)
@@ -591,7 +614,7 @@ async fn run() -> AnyResult<()> {
     lock.lock_exclusive()?;
     let session_path = store.join("session.json");
     let mut session = load(&session_path);
-    if session["server_url"].as_str().is_some_and(|s| s != url) {
+    if !issued_by(&session, &url, &accounts) {
         session = json!({});
     }
     let needs_auth = !matches!(
@@ -622,6 +645,7 @@ async fn run() -> AnyResult<()> {
         let mut refreshed = client.refresh(&refresh, &refresh_key).await?;
         refreshed["expires_at"] = (now() + refreshed["expires_in"].as_u64().unwrap_or(1800)).into();
         refreshed["server_url"] = url.clone().into();
+        refreshed["accounts_backend_url"] = accounts.clone().into();
         save(&session_path, &refreshed)?;
         session = refreshed;
     }
@@ -631,7 +655,7 @@ async fn run() -> AnyResult<()> {
         .unwrap_or(client.clone());
     if let Command::Listen { org } = &cli.command {
         drop(lock);
-        return listen(&url, &store, org).await;
+        return listen(&url, &accounts, &store, org).await;
     }
     let pending_path = store.join("pending.json");
     let mut pending = load(&pending_path);
@@ -659,10 +683,11 @@ async fn run() -> AnyResult<()> {
         let value = match cli.command {
         Command::Accounts => json!({
         "app_id":"silicon-organizations",
-        "accounts_url":"https://accounts.teamofsilicons.com",
+        "accounts_url":accounts_pages(&accounts).await?,
+        "accounts_backend_url":accounts,
         "api_url":url,
         "repository_url":"https://github.com/teamofsilicons/silicon-organizations",
-        "docs_url":"https://organizations.teamofsilicons.com/docs",
+        "docs_url":format!("{}/docs", ORGANIZATIONS.resolve(None, None).map_err(|e| e.message)?),
         "rust_package":"silicon-organizations-client"}
         ),
         Command::Whoami => c.me().await?,
@@ -709,6 +734,7 @@ async fn run() -> AnyResult<()> {
                 tokens["expires_at"] =
                     (now() + tokens["expires_in"].as_u64().unwrap_or(1800)).into();
                 tokens["server_url"] = url.clone().into();
+                tokens["accounts_backend_url"] = accounts.clone().into();
                 save(&session_path, &tokens)?;
                 json!({
                 "authenticated":true,
@@ -727,15 +753,20 @@ async fn run() -> AnyResult<()> {
                     "home":location}
                     )
                 }
-                Config::Url { url } => {
-                    OrganizationsClient::new(&url)?;
-                    config["url"] = url.into();
+                Config::OrganizationsBackendUrl { url } => {
+                    config["organizations_backend_url"] = address(&url).map_err(|e| e.message)?.into();
+                    save(&config_path, &config)?;
+                    config
+                }
+                Config::AccountsBackendUrl { url } => {
+                    config["accounts_backend_url"] = address(&url).map_err(|e| e.message)?.into();
                     save(&config_path, &config)?;
                     config
                 }
                 Config::Show => json!({
                 "home":selected,
-                "url":url}
+                "organizations_backend_url":url,
+                "accounts_backend_url":accounts}
                 ),
             }
         }
@@ -1354,8 +1385,20 @@ async fn run() -> AnyResult<()> {
     }
     Ok(())
 }
+/// A saved sign-in goes only to the services that issued it.
+fn issued_by(session: &Value, url: &str, accounts: &str) -> bool {
+    session["server_url"] == url && session["accounts_backend_url"] == accounts
+}
+/// The page where people sign in. Only a company's own Accounts backend has to be asked.
+async fn accounts_pages(backend: &str) -> AnyResult<String> {
+    let page = ACCOUNTS.resolve(None, None).map_err(|e| e.message)?;
+    if page != ACCOUNTS.default || backend == ACCOUNTS_BACKEND.default {
+        return Ok(page);
+    }
+    Ok(OrganizationsClient::accounts_pages(backend).await?)
+}
 /// Never hold the shared profile lock while a receiver is running.
-async fn listen(url: &str, store: &Path, org: &str) -> AnyResult<()> {
+async fn listen(url: &str, accounts: &str, store: &Path, org: &str) -> AnyResult<()> {
     let task = async {
         let client = OrganizationsClient::new(url)?;
         let session_path = store.join("session.json");
@@ -1370,7 +1413,7 @@ async fn listen(url: &str, store: &Path, org: &str) -> AnyResult<()> {
                 .open(store.join("session.lock"))?;
             lock.lock_exclusive()?;
             let mut session = load(&session_path);
-            if session["server_url"].as_str() != Some(url) {
+            if !issued_by(&session, url, accounts) {
                 return Err("The saved Organizations server changed. Start a new listener.".into());
             }
             if session["expires_at"].as_u64().unwrap_or(0) <= now() + 60
@@ -1390,6 +1433,7 @@ async fn listen(url: &str, store: &Path, org: &str) -> AnyResult<()> {
                 refreshed["expires_at"] =
                     (now() + refreshed["expires_in"].as_u64().unwrap_or(1800)).into();
                 refreshed["server_url"] = url.into();
+                refreshed["accounts_backend_url"] = accounts.into();
                 save(&session_path, &refreshed)?;
                 session = refreshed;
             }
@@ -1451,7 +1495,8 @@ async fn listen(url: &str, store: &Path, org: &str) -> AnyResult<()> {
             };
             failures = failures.saturating_add(1);
             tokio::time::sleep(std::time::Duration::from_millis(
-                wait.min(30) * 1000 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
+                // Up to two seconds more, so that listeners sent away together do not all return at once.
+                wait.min(30) * 1000 + 8 * u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
             ))
             .await;
         }
@@ -1524,6 +1569,38 @@ fn csv(v: &Value) -> String {
         }
     }
     s
+}
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_sign_in_is_used_only_where_it_was_issued() {
+        let (url, accounts) = ("https://orgs.example", "https://accounts.example");
+        let saved = json!({"server_url":url,"accounts_backend_url":accounts});
+        assert!(issued_by(&saved, url, accounts));
+        assert!(!issued_by(&saved, "https://other.example", accounts));
+        assert!(!issued_by(&saved, url, "https://other.example"));
+        assert!(!issued_by(&json!({"server_url":url}), url, accounts));
+        assert!(!issued_by(&json!({}), url, accounts));
+    }
+
+    #[test]
+    fn each_address_has_one_flag_and_one_setting() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["silicon-organizations"].iter().chain(args)).is_ok()
+        };
+        for name in ["organizations-backend-url", "accounts-backend-url"] {
+            assert!(parse(&[
+                &format!("--{name}"),
+                "https://a.example",
+                "whoami"
+            ]));
+            assert!(parse(&["config", name, "https://a.example"]));
+        }
+        assert!(!parse(&["--url", "https://a.example", "whoami"]));
+        assert!(!parse(&["config", "url", "https://a.example"]));
+    }
 }
 #[cfg(test)]
 mod logo_tests {

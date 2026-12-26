@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const DRAFT_LIFETIME: i64 = 24 * 60 * 60;
+const ANNOUNCE_AFTER: i64 = 10 * 60;
 static IMAGE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub fn routes() -> Router<App> {
@@ -23,14 +24,20 @@ fn problem(status: u16, code: &str, message: &str) -> ApiError {
     )
     .into()
 }
-fn url_prefix(app: &App) -> String {
-    format!(
-        "{}/api/orgs/logos/",
-        app.config.public_url.trim_end_matches('/')
-    )
-}
-fn canonical_url(app: &App, id: &str) -> String {
-    url_prefix(app) + id
+/// Accounts keeps its own copy of a logo link. Tell it today's address, once for each organization
+/// with an uploaded logo, however many servers start. It waits a little, so that a server with the
+/// older address, which would tell Accounts the old link again, has stopped by then.
+pub async fn announce(app: &App) -> ApiResult<()> {
+    let address = format!("{:x}", Sha256::digest(&app.config.backend_url));
+    sqlx::query("INSERT INTO outbox(org_id,kind,event_key,payload,created_at,next_at) SELECT org_id,'projection','projection:'||$1||':'||org_id,'{}',$2,$3 FROM organizations WHERE starts_with(state->>'logo_url',$4) OR starts_with(state->>'logo_url',$5) ON CONFLICT(event_key) DO NOTHING")
+        .bind(&address[..12])
+        .bind(now())
+        .bind(now() + ANNOUNCE_AFTER)
+        .bind(links::saved_logo(app, ""))
+        .bind(links::logo(app, ""))
+        .execute(&app.db)
+        .await?;
+    Ok(())
 }
 fn normalize(bytes: Vec<u8>, declared: &str) -> ApiResult<(Vec<u8>, u32, u32)> {
     let format = match declared
@@ -201,7 +208,7 @@ async fn upload(State(app): State<App>, headers: HeaderMap, body: Body) -> ApiRe
     .bind(now())
     .execute(&mut *tx)
     .await?;
-    let result = json!({"id":id,"logo_url":canonical_url(&app,&id),"width":width,"height":height,"expires_at":now()+DRAFT_LIFETIME});
+    let result = json!({"id":id,"logo_url":links::logo(&app,&id),"width":width,"height":height,"expires_at":now()+DRAFT_LIFETIME});
     finish(&app, &mut tx, &op.id, &result).await?;
     tx.commit().await?;
     Ok(Json(result))
@@ -270,19 +277,21 @@ pub async fn resolve(
             )
             .into());
         }
-        return Ok(Some(Some(canonical_url(app, id))));
+        return Ok(Some(Some(links::logo(app, id))));
     }
-    if let Some(url) = body.get("logo_url") {
-        if url.as_str() == current && current.is_some() {
+    if body.get("logo_url").is_some() {
+        let url = optional_text(body, "logo_url")?;
+        if url == current && current.is_some() {
             return Ok(Some(current.map(str::to_owned)));
         }
-        if url
-            .as_str()
-            .is_some_and(|url| url.starts_with(&url_prefix(app)))
-        {
+        if let Some(id) = url.and_then(|url| links::logo_id(app, url)) {
+            // The logo it already has, by the link an older server showed.
+            if current.and_then(|url| links::logo_id(app, url)) == Some(id) {
+                return Ok(Some(current.map(str::to_owned)));
+            }
             return Err(DomainError::invalid("Select the uploaded logo using its logo_id.").into());
         }
-        return Ok(Some(logo_url(url.as_str())?));
+        return Ok(Some(logo_url(url)?));
     }
     Ok(None)
 }
@@ -301,11 +310,10 @@ pub async fn attach(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &Organization,
 ) -> ApiResult<()> {
-    let prefix = url_prefix(app);
     let id = org
         .logo_url
         .as_deref()
-        .and_then(|url| url.strip_prefix(&prefix));
+        .and_then(|url| links::logo_id(app, url));
     if let Some(id) = id {
         sqlx::query(
             "UPDATE organization_logos SET org_id=$1 WHERE id=$2 AND (org_id IS NULL OR org_id=$1)",
@@ -337,6 +345,7 @@ pub async fn prune(app: &App) -> ApiResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_decoded_raster_images_are_published_and_size_is_bounded() {
         assert!(normalize(b"<svg onload='alert(1)'/>".to_vec(), "image/svg+xml").is_err());

@@ -103,9 +103,13 @@ function Identity({ detail }: { detail: OrgDetail }) {
             .mutateAsync({
               action: "update",
               name,
+              // Only a logo that changed: a server with an older address would take the link shown
+              // here for somebody else's picture, and delete the upload.
               ...(logo.id
                 ? { logo_id: logo.id }
-                : { logo_url: logo.url || null }),
+                : logo.url !== (detail.org.logo_url ?? "")
+                  ? { logo_url: logo.url || null }
+                  : {}),
             })
             .then(() => {
               toast({ type: "success", title: "Settings saved" });

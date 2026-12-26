@@ -159,7 +159,7 @@ def run():
     home = DEV / "cli-acceptance-home"
     home.mkdir(exist_ok=True)
     slt = ok(A, "/v1/me/short-lived-tokens", {"app_id": APP, "account_uuid": work["uuid"]}, account["access_token"])
-    cli = [str(ROOT / "target/debug/silicon-organizations"), "--url", O, "--home", str(home), "--json"]
+    cli = [str(ROOT / "target/debug/silicon-organizations"), "--organizations-backend-url", O, "--home", str(home), "--json"]
     signin = subprocess.run([*cli, "login", "--slt", "-"], input=slt["slt"], text=True, capture_output=True, check=True)
     assert json.loads(signin.stdout)["authenticated"] is True
     for args in [["login", "status"], ["orgs", "show", org], ["members", "list", org], ["teams", "list", org], ["owners", "list", org], ["votes", "list", org], ["logs", org]]:

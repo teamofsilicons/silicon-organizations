@@ -37,7 +37,7 @@ def image_bytes(red):
  def chunk(kind,data):return struct.pack('!I',len(data))+kind+data+struct.pack('!I',zlib.crc32(kind+data)&0xffffffff)
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',2,2,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+bytes([red,40,90])*2)*2))+chunk(b'IEND',b'')
 def run(home,args,secret=None,ok=True,key=None):
- cmd=[str(ROOT/'target/debug/silicon-organizations'),'--url',PROXY,'--home',str(home),'--json']
+ cmd=[str(ROOT/'target/debug/silicon-organizations'),'--organizations-backend-url',PROXY,'--home',str(home),'--json']
  if key:cmd+=['--idempotency-key',key]
  r=subprocess.run(cmd+args,input=secret,text=True,capture_output=True,timeout=100)
  assert (r.returncode==0)==ok,('unexpected CLI status',r.returncode,args[:2],r.stderr[:500])

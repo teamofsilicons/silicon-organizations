@@ -16,8 +16,7 @@ const config: NextConfig = {
         ],
       },
       {
-        // Pages only: a header set here replaces the same header from a route
-        // handler, and uploaded logos are served with their own sandbox policy.
+        // Pages only: a header set here replaces the same header from a route handler.
         source: "/((?!api/).*)",
         headers: [
           // shortcut: only directives that need no script or style allow-list;

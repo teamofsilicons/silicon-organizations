@@ -2,7 +2,7 @@
 
 Use sibling checkouts of `silicon-accounts` and `silicon-organizations`. The stack uses only local synthetic identities, its own PostgreSQL cluster, local provider/email mocks, and a current Accounts-compatible Ting checkout. Do not use `silicon-accounts/scripts/dev-live.sh`: it targets production.
 
-Prerequisites: the pinned Rust toolchain, Node 24 or newer, pnpm, Python 3.11 or newer, and PostgreSQL 16. Set `PG_BIN` when PostgreSQL's binaries are not under `/opt/homebrew/opt/postgresql@16/bin`. Set `SILICON_ACCOUNTS_DIR` when Accounts is not a sibling checkout.
+Prerequisites: the pinned Rust toolchain, Node 24 or newer, pnpm, Python 3.11 or newer, and PostgreSQL 18. Set `PG_BIN` to its binaries, such as `/opt/homebrew/opt/postgresql@18/bin`: without it `scripts/dev.py` still uses version 16, because a local database made by 16 cannot be opened by 18. Set `SILICON_ACCOUNTS_DIR` when Accounts is not a sibling checkout.
 
 From the Organizations repository:
 
@@ -51,18 +51,20 @@ The launcher detects an already healthy service. If a recorded process is alive 
 
 ## Checks
 
-The full tests run on GitHub, started by hand before a release: `gh workflow run tests.yml --ref main`. They cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them. `.github/workflows/tests.yml` names the Accounts commit it builds with. Change that together with the `silicon-accounts-client` version in `Cargo.toml`.
+For every pull request that changes the backend, and every push to `main`, GitHub runs the Rust tests, lint and all backend tests against the image (`backend.yml`). `Backend checks` is green only when all of them passed, or when nothing of the backend changed.
+
+The website is tested only by hand, before a release: `gh workflow run tests.yml --ref main`. These tests cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them.
 
 Run the changed service's Rust tests and both frontend checks. Accounts database tests use `ACCOUNTS_TEST_ADMIN_URL=postgres://postgres@127.0.0.1:5548/postgres`; each creates its own throwaway database. Browser acceptance uses the real local services and the synthetic Carbon/Silicon fixtures, including email/phone/provider proof, selection, invitations and role denials. Production checks and real external provider delivery must be reported separately from this local environment.
 
 `python3 scripts/acceptance-sessions.py` exercises concurrent receivers, scope isolation, hidden votes, reconnect, revocation, member removal, CLI streaming and real account-wide notification delivery against this local stack. It writes only sanitized assertions to `docs/evidence/receiver-sessions.json`; synthetic credentials stay private under `.dev/`.
 
-Then `pnpm -C web test:live` uses that private fixture to test actual browser streams through the BFF, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
+Then `pnpm -C web test:live` uses that private fixture to test actual browser streams from the API, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
 
 For a deployment using HTTPS Ting, also verify the secure WebSocket path (it exercises TLS providers that loopback `ws://` cannot cover):
 
 ```sh
-ORGANIZATIONS_TEST_TING_URL=https://ting.teamofsilicons.com cargo test -p silicon-organizations-server secure_ting_receiver_connects -- --ignored
+ORGANIZATIONS_TEST_TING_URL=https://backend.ting.teamofsilicons.com cargo test -p silicon-organizations-server secure_ting_receiver_connects -- --ignored
 ```
 
 This opt-in check opens and closes an anonymous receiver; it sends no notification or account credential.

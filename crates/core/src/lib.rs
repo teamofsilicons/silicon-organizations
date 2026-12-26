@@ -500,6 +500,14 @@ impl Organization {
         }
         Ok(())
     }
+    /// The votes about this member that have ended. Their entries in the log are open to the member.
+    pub fn ended_votes(&self, actor: &str) -> Vec<String> {
+        self.votes
+            .values()
+            .filter(|v| v.target == actor && v.status != "open")
+            .map(|v| v.id.clone())
+            .collect()
+    }
     pub fn visible(&self, actor: &str) -> Result<Value> {
         self.member(actor)?;
         let caps = self.capabilities(actor);
@@ -594,4 +602,8 @@ impl Outcome {
     }
 }
 mod actions;
-pub use actions::{apply_action, ensure_handle_free, reconcile_votes, validate_new_member};
+pub mod endpoints;
+pub use actions::{
+    app_settings, apply_action, ensure_handle_free, id_list, optional_switch, optional_text,
+    reconcile_votes, validate_new_member,
+};

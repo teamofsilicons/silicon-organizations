@@ -18,6 +18,11 @@ from urllib.request import urlopen
 
 P = Path
 
+# This host answers only the backend. The pages run on Vercel; their address is here for links in mail and answers.
+BACKEND = 'backend.organizations.teamofsilicons.com'
+PAGES = 'organizations.teamofsilicons.com'
+ACCOUNTS_BACKEND = 'backend.accounts.teamofsilicons.com'
+
 def run(*cmd, **kwargs):
     kwargs.setdefault('check', True)
     return subprocess.run(cmd, **kwargs)
@@ -88,7 +93,7 @@ def install(args):
         raise ValueError('Archive revision mismatch')
     run('chmod', '-R', 'a+rX', str(release))
     run('chmod', '755', '/opt/organizations', '/opt/organizations/releases')
-    for user in ('organizations', 'organizations-web', 'organizations-caddy'):
+    for user in ('organizations', 'organizations-caddy'):
         try:
             pwd.getpwnam(user)
         except KeyError:
@@ -103,10 +108,8 @@ def install(args):
     if db.scheme not in ('postgres', 'postgresql') or db.hostname != '127.0.0.1' or db.path != '/organizations' or db.username != 'organizations' or not db.password:
         raise ValueError('Expected the dedicated loopback Organizations database')
     password = unquote(db.password).replace("'", "''")
-    api = dict(ORGANIZATIONS_BIND='127.0.0.1:8660', ORGANIZATIONS_DATABASE_URL=secret['ORGANIZATIONS_DATABASE_URL'], ORGANIZATIONS_APP_SECRET=secret['ORGANIZATIONS_APP_SECRET'], ORGANIZATIONS_SESSION_KEY=secret['ORGANIZATIONS_SESSION_KEY'], ORGANIZATIONS_ENVIRONMENT='production', ORGANIZATIONS_DELIVERY='live', ORGANIZATIONS_PUBLIC_URL='https://organizations.teamofsilicons.com', ORGANIZATIONS_ACCOUNTS_URL='https://accounts.teamofsilicons.com')
-    web = dict(NODE_ENV='production', NEXT_TELEMETRY_DISABLED='1', HOSTNAME='127.0.0.1', PORT='8661', ORGANIZATIONS_API_URL='http://127.0.0.1:8660', ORGANIZATIONS_PUBLIC_URL=api['ORGANIZATIONS_PUBLIC_URL'], ACCOUNTS_PUBLIC_URL=api['ORGANIZATIONS_ACCOUNTS_URL'], ORGANIZATIONS_SESSION_KEY=secret['ORGANIZATIONS_SESSION_KEY'], ORGANIZATIONS_SESSION_DIR='/var/lib/organizations-web/sessions')
+    api = dict(ORGANIZATIONS_BIND='127.0.0.1:8660', ORGANIZATIONS_DATABASE_URL=secret['ORGANIZATIONS_DATABASE_URL'], ORGANIZATIONS_APP_SECRET=secret['ORGANIZATIONS_APP_SECRET'], ORGANIZATIONS_SESSION_KEY=secret['ORGANIZATIONS_SESSION_KEY'], ORGANIZATIONS_ENVIRONMENT='production', ORGANIZATIONS_DELIVERY='live', SILICON_ORGANIZATIONS_URL='https://' + PAGES, SILICON_ORGANIZATIONS_BACKEND_URL='https://' + BACKEND, SILICON_ACCOUNTS_BACKEND_URL='https://' + ACCOUNTS_BACKEND)
     environment('/etc/organizations/api.env', api)
-    environment('/etc/organizations/web.env', web)
     if not P('/var/lib/pgsql/data/PG_VERSION').exists():
         run('postgresql-setup', '--initdb')
     write('/var/lib/pgsql/data/pg_hba.conf', 'local all all peer\nhost all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256\n', 0o600)
@@ -136,16 +139,15 @@ def install(args):
     except Exception:
         # Compatibility depends on data as well as schema. Never start old code
         # automatically or overwrite newer data after a failed deployment.
-        run('systemctl', 'stop', 'organizations-api', 'organizations-web', 'organizations-caddy', check=False)
+        run('systemctl', 'stop', 'organizations-api', 'organizations-caddy', check=False)
         print('Deployment failed; services stopped. Assess schema, data, and the pre-deploy backup before recovery.')
         raise
 
 def activate(args):
-    for name, user, command in (('api', 'organizations', '/opt/organizations/current/bin/organizations-api'), ('web', 'organizations-web', '/opt/organizations/current/node/bin/node /opt/organizations/current/web/server.js')):
-        state = 'StateDirectory=organizations-web/sessions\nStateDirectoryMode=0700\nReadWritePaths=/var/lib/organizations-web\n' if name == 'web' else ''
-        write('/etc/systemd/system/organizations-' + name + '.service', f'''[Unit]\nDescription=Silicon Organizations {name}\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nUser={user}\nGroup={user}\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/{name}.env\nExecStart={command}\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=45\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n{state}[Install]\nWantedBy=multi-user.target\n''')
+    write('/etc/systemd/system/organizations-api.service', '''[Unit]\nDescription=Silicon Organizations api\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nUser=organizations\nGroup=organizations\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/api.env\nExecStart=/opt/organizations/current/bin/organizations-api serve\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=45\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n''')
+    write('/etc/systemd/system/organizations-migrate.service', '''[Unit]\nDescription=Silicon Organizations database changes\nAfter=network-online.target postgresql.service\nWants=network-online.target\n[Service]\nType=oneshot\nUser=organizations\nGroup=organizations\nWorkingDirectory=/opt/organizations/current\nEnvironmentFile=/etc/organizations/api.env\nExecStart=/opt/organizations/current/bin/organizations-api migrate\nNoNewPrivileges=true\nPrivateTmp=true\nProtectHome=true\nProtectSystem=strict\nUMask=0077\n''')
     run('install', '-d', '-m', '755', '/etc/organizations-caddy')
-    write('/etc/organizations-caddy/Caddyfile', '''{\n    email lords@teamofsilicons.com\n}\norganizations.teamofsilicons.com {\n    # The site compresses its pages; this covers JSON. Live event streams stay as they are.\n    encode {\n        gzip\n        match header Content-Type application/json*\n    }\n    @api path /v1/* /healthz /readyz\n    handle @api {\n        reverse_proxy 127.0.0.1:8660 {\n            header_up X-Forwarded-For {remote_host}\n        }\n    }\n    handle {\n        reverse_proxy 127.0.0.1:8661 {\n            header_up X-Forwarded-For {remote_host}\n        }\n    }\n}\n''')
+    write('/etc/organizations-caddy/Caddyfile', '''{\n    email lords@teamofsilicons.com\n}\n''' + BACKEND + ''' {\n    # Only JSON is compressed. Live event streams stay as they are.\n    encode {\n        gzip\n        match header Content-Type application/json*\n    }\n    @api path /v1/* /healthz /readyz\n    handle @api {\n        reverse_proxy 127.0.0.1:8660 {\n            header_up X-Forwarded-For {remote_host}\n        }\n    }\n    handle {\n        respond "This address answers the Organizations API. The site is https://''' + PAGES + '''" 404\n    }\n}\n''')
     write('/etc/systemd/system/organizations-caddy.service', '''[Unit]\nDescription=Silicon Organizations HTTPS\nAfter=network-online.target\nWants=network-online.target\n[Service]\nUser=organizations-caddy\nGroup=organizations-caddy\nEnvironment=HOME=/var/lib/organizations-caddy\nExecStart=/opt/organizations/current/bin/caddy run --config /etc/organizations-caddy/Caddyfile --adapter caddyfile\nExecReload=/opt/organizations/current/bin/caddy reload --config /etc/organizations-caddy/Caddyfile --adapter caddyfile\nRestart=on-failure\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nReadWritePaths=/var/lib/organizations-caddy\n[Install]\nWantedBy=multi-user.target\n''')
     if not re.fullmatch(r'[a-z0-9.-]+', args.bucket) or not re.fullmatch(r'[a-z0-9-]+', args.region):
         raise ValueError('Invalid bucket or region')
@@ -154,11 +156,13 @@ def activate(args):
     write('/etc/systemd/system/organizations-backup.timer', '''[Unit]\nDescription=Hourly Silicon Organizations backup\n[Timer]\nOnCalendar=hourly\nPersistent=true\n[Install]\nWantedBy=timers.target\n''')
     run('systemctl', 'daemon-reload')
     run('systemctl', 'enable', '--now', 'organizations-backup.timer')
-    run('systemctl', 'enable', 'organizations-api', 'organizations-web', 'organizations-caddy')
+    # The site runs on Vercel. Its old service stops here; its files and saved sessions stay on the disk.
+    run('systemctl', 'disable', '--now', 'organizations-web', check=False)
+    run('systemctl', 'enable', 'organizations-api', 'organizations-caddy')
+    # The server itself never changes the tables. This waits, and fails when the change fails.
+    run('systemctl', 'start', 'organizations-migrate')
     run('systemctl', 'restart', 'organizations-api')
     wait_ready('http://127.0.0.1:8660/readyz')
-    run('systemctl', 'restart', 'organizations-web')
-    wait_ready('http://127.0.0.1:8661/')
     run('systemctl', 'restart', 'organizations-caddy')
     print('Organizations services installed; verify public HTTPS and end-to-end flows.')
 

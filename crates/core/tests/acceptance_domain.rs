@@ -253,3 +253,40 @@ fn last_owner_cannot_leave_or_step_down_and_target_cannot_inspect_open_vote() {
     .unwrap_err();
     assert_eq!(denied.status, 404);
 }
+
+#[test]
+fn an_open_vote_does_not_show_in_the_version() {
+    let mut org = organization(&["alice", "beth", "carol", "target"]);
+    let mut act = |who: &str, op: &str, body: serde_json::Value| {
+        let before = org.version;
+        let done = apply_action(&mut org, who, &body, op, 10).unwrap();
+        (
+            org.version - before,
+            done.events.last().unwrap().kind.clone(),
+        )
+    };
+    let start = || json!({"action":"vote_start","member":"target","also_remove":false});
+    let cast = |vote: &str, yes: bool| json!({"action":"vote_cast","vote":vote,"yes":yes});
+    assert_eq!(act("alice", "one", start()), (0, "vote.started".into()));
+    assert_eq!(act("beth", "a", cast("one", true)), (0, "vote.cast".into()));
+    // The end is no secret any more, whichever way a vote ends.
+    assert_eq!(
+        act("carol", "b", cast("one", false)),
+        (1, "vote.failed".into())
+    );
+    assert_eq!(act("alice", "two", start()).0, 0);
+    let cancel = json!({"action":"vote_cancel","vote":"two"});
+    assert_eq!(act("alice", "c", cancel), (1, "vote.cancelled".into()));
+    // Other changes count as before, also while a vote is open.
+    assert_eq!(act("alice", "three", start()).0, 0);
+    let team = json!({"action":"team_create","name":"Design"});
+    assert_eq!(act("target", "d", team).0, 1);
+    assert_eq!(act("beth", "e", cast("three", true)).0, 0);
+    let last = act("carol", "f", cast("three", true));
+    assert_eq!(last, (1, "vote.passed".into()));
+
+    // Of two owners one decides alone, so the vote is never open.
+    let mut org = organization(&["alice", "target"]);
+    apply_action(&mut org, "alice", &start(), "one", 10).unwrap();
+    assert_eq!((org.version, org.owners().len()), (1, 1));
+}

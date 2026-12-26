@@ -173,7 +173,7 @@ def run():
         home = ROOT / ".dev/live-cli-home"
         (home/".organizations").mkdir(parents=True, exist_ok=True, mode=0o700)
         a.private_state(home/".organizations/session.json", {**founder,"server_url":a.O,"expires_at":int(time.time())+founder["expires_in"]})
-        proc = subprocess.Popen([str(ROOT/"target/debug/silicon-organizations"),"--home",str(home),"--url",a.O,"listen",org,"--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen([str(ROOT/"target/debug/silicon-organizations"),"--home",str(home),"--organizations-backend-url",a.O,"listen",org,"--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             event = json.loads(proc.stdout.readline())
             check("CLI/Rust client opens a real Ting-backed stream", event["event"] == "ready")

@@ -431,6 +431,71 @@ pub async fn fetch(
     Ok(context)
 }
 
+async fn read_context(mut response: reqwest::Response, account: &str) -> Result<Context, String> {
+    if !response.status().is_success() {
+        return Err("Organizations could not verify current access.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Organizations response was interrupted.")?
+    {
+        if bytes.len() + chunk.len() > 2_000_000 {
+            return Err("Organizations context is too large.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let context: Context = serde_json::from_slice(&bytes)
+        .map_err(|_| "Organizations returned invalid permissions.")?;
+    if context.account_uuid != account {
+        return Err("Organizations returned a different account.".into());
+    }
+    Ok(context)
+}
+/// Service-only authorization recheck. Never expose an app secret to a browser.
+pub async fn fetch_service(
+    base: &str,
+    service: &str,
+    secret: &str,
+    account: &str,
+) -> Result<Context, String> {
+    let url = reqwest::Url::parse(base).map_err(|_| "Invalid Organizations URL.")?;
+    if !(url.scheme() == "https"
+        || (url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Invalid Organizations URL.".into());
+    }
+    if !["silicon-apps", "silicon-interfaces", "silicon-cells"].contains(&service)
+        || account.is_empty()
+        || !account
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("Invalid service publishing request.".into());
+    }
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "Organizations is unavailable.")?;
+    let response = http
+        .get(format!(
+            "{}/v1/integrations/{service}/publishing/accounts/{account}",
+            base.trim_end_matches('/')
+        ))
+        .basic_auth(service, Some(secret))
+        .send()
+        .await
+        .map_err(|_| "Organizations is unavailable.")?;
+    read_context(response, account).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,69 +603,4 @@ mod tests {
         p.grants[0].permissions.insert(Permission::Create);
         assert!(p.validate().is_err());
     }
-}
-
-async fn read_context(mut response: reqwest::Response, account: &str) -> Result<Context, String> {
-    if !response.status().is_success() {
-        return Err("Organizations could not verify current access.".into());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Organizations response was interrupted.")?
-    {
-        if bytes.len() + chunk.len() > 2_000_000 {
-            return Err("Organizations context is too large.".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let context: Context = serde_json::from_slice(&bytes)
-        .map_err(|_| "Organizations returned invalid permissions.")?;
-    if context.account_uuid != account {
-        return Err("Organizations returned a different account.".into());
-    }
-    Ok(context)
-}
-/// Service-only authorization recheck. Never expose an app secret to a browser.
-pub async fn fetch_service(
-    base: &str,
-    service: &str,
-    secret: &str,
-    account: &str,
-) -> Result<Context, String> {
-    let url = reqwest::Url::parse(base).map_err(|_| "Invalid Organizations URL.")?;
-    if !(url.scheme() == "https"
-        || (url.scheme() == "http"
-            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))))
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("Invalid Organizations URL.".into());
-    }
-    if !["silicon-apps", "silicon-interfaces", "silicon-cells"].contains(&service)
-        || account.is_empty()
-        || !account
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    {
-        return Err("Invalid service publishing request.".into());
-    }
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Organizations is unavailable.")?;
-    let response = http
-        .get(format!(
-            "{}/v1/integrations/{service}/publishing/accounts/{account}",
-            base.trim_end_matches('/')
-        ))
-        .basic_auth(service, Some(secret))
-        .send()
-        .await
-        .map_err(|_| "Organizations is unavailable.")?;
-    read_context(response, account).await
 }

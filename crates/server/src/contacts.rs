@@ -15,17 +15,13 @@ pub fn routes() -> Router<App> {
 }
 
 pub fn origin(input: &str) -> anyhow::Result<reqwest::Url> {
-    let url = reqwest::Url::parse(input)?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let address = endpoints::address(input)
+        .map_err(|e| anyhow::anyhow!("{}: {}", endpoints::CONTACTS_BACKEND.env, e.message))?;
+    let url = reqwest::Url::parse(&address)?;
     anyhow::ensure!(
-        url.has_host()
-            && (url.scheme() == "https" || (local && url.scheme() == "http"))
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "Invalid Silicon Contacts origin"
+        url.path() == "/",
+        "{} must be an address without a path.",
+        endpoints::CONTACTS_BACKEND.env
     );
     Ok(url)
 }
@@ -208,14 +204,14 @@ async fn set_connection(
         .ok_or_else(|| DomainError::invalid("Specify enabled as true or false."))?;
     let owner = &a.account.uuid;
     let op = operation(&app, owner, &key(&headers)?, "contacts/connection", &body).await?;
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     write_lock(&mut tx, owner).await?;
     if api::lock_operation(&mut tx, &op.id).await?.is_some() {
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM contacts_connections WHERE account_uuid=$1)",
         )
         .bind(owner)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         return Ok(Json(json!({"connected":current})));
     }
@@ -224,12 +220,12 @@ async fn set_connection(
         book.json(Method::GET, &["me"], &[], None).await?;
         sqlx::query("INSERT INTO contacts_connections VALUES($1) ON CONFLICT DO NOTHING")
             .bind(owner)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     } else {
         sqlx::query("DELETE FROM contacts_connections WHERE account_uuid=$1")
             .bind(owner)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
     let receipt = json!({"connected":enabled});
@@ -298,13 +294,13 @@ async fn save(
     if owner == uuid {
         return Err(DomainError::invalid("Choose another Carbon or Silicon.").into());
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     write_lock(&mut tx, owner).await?;
     let consent = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM contacts_connections WHERE account_uuid=$1)",
     )
     .bind(owner)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     require_consent(consent)?;
     if let Some(saved) = api::lock_operation(&mut tx, &op.id).await? {

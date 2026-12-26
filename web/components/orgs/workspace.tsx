@@ -97,10 +97,10 @@ function sectionsFor(caps: OrgDetail["capabilities"] | undefined) {
   }[];
 }
 
-export function Workspace() {
+export function Workspace({ briefcase }: { briefcase: string }) {
   const params = useSearchParams();
   const me = useMe();
-  if (me.data) return <SignedIn me={me.data} />;
+  if (me.data) return <SignedIn me={me.data} briefcase={briefcase} />;
   if (me.error instanceof ApiError && me.error.status === 401)
     return (
       <main className={styles.center}>
@@ -134,7 +134,7 @@ export function Workspace() {
   );
 }
 
-function SignedIn({ me }: { me: Me }) {
+function SignedIn({ me, briefcase }: { me: Me; briefcase: string }) {
   const params = useSearchParams();
   const query = params.toString();
   const selected = params.get("org");
@@ -374,7 +374,7 @@ function SignedIn({ me }: { me: Me }) {
         storageKey="so.sidebar-step"
       >
         {onContacts ? (
-          <Contacts key={account.uuid} />
+          <Contacts key={account.uuid} briefcase={briefcase} />
         ) : !selected ? (
           <Home me={me} onCreate={() => setCreating(true)} />
         ) : detail.data ? (

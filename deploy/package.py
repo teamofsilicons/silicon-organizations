@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a clean Organizations revision and its prebuilt ARM64 production dependencies."""
+"""Package a clean Organizations backend revision and its prebuilt ARM64 production dependencies."""
 import hashlib
 import json
 import os
@@ -19,19 +19,7 @@ if bundle.exists():
     shutil.rmtree(bundle)
 (bundle / 'bin').mkdir(parents=True)
 shutil.copy2(root / 'target/aarch64-unknown-linux-gnu/release/organizations-api', bundle / 'bin/organizations-api')
-shutil.copytree(root / 'web/.next/standalone', bundle / 'web', symlinks=True)
-shutil.copytree(root / 'web/.next/static', bundle / 'web/.next/static', dirs_exist_ok=True)
-if (root / 'web/public').is_dir():
-    shutil.copytree(root / 'web/public', bundle / 'web/public', dirs_exist_ok=True)
-node = Path(os.environ['ORGANIZATIONS_NODE_ARCHIVE'])
 caddy = Path(os.environ['ORGANIZATIONS_CADDY_ARCHIVE'])
-with tarfile.open(node) as archive:
-    members = archive.getmembers()
-    top = {m.name.split('/')[0] for m in members}
-    if len(top) != 1:
-        raise ValueError('Node archive contains unexpected roots')
-    archive.extractall(out, filter='data')
-    shutil.copytree(out / top.pop(), bundle / 'node', symlinks=True)
 with tarfile.open(caddy) as archive:
     archive.extract('caddy', bundle / 'bin', filter='data')
 shutil.copy2(root / 'deploy/install.py', bundle / 'install.py')

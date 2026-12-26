@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://organizations.teamofsilicons.com/v1"
+      "url": "https://backend.organizations.teamofsilicons.com/v1"
     }
   ],
   "externalDocs": {
@@ -36,7 +36,18 @@
                       "type": "string"
                     },
                     "accounts_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Where people sign in; null while a company's own Accounts cannot be asked"
+                    },
+                    "accounts_backend_url": {
                       "type": "string"
+                    },
+                    "backend_url": {
+                      "type": "string",
+                      "description": "Address of this API"
                     },
                     "public_url": {
                       "type": "string"
@@ -1075,6 +1086,56 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orgs/{org}/events/tickets": {
+      "post": {
+        "operationId": "liveTicket",
+        "summary": "Get an address that opens one live stream from the Organizations site, once, within 30 seconds",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "url",
+                    "expires_at"
+                  ],
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

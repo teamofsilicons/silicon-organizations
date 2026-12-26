@@ -12,7 +12,25 @@ fn require(ok: bool, message: &str) -> Result<()> {
         Err(DomainError::forbidden(message))
     }
 }
-fn set(v: &Value, k: &str) -> Result<BTreeSet<String>> {
+/// `null` counts as left out. A value of another type is refused, never ignored.
+pub fn optional_text<'a>(v: &'a Value, k: &str) -> Result<Option<&'a str>> {
+    match &v[k] {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text)),
+        _ => Err(DomainError::invalid(format!("“{k}” must be text."))),
+    }
+}
+/// `null` counts as left out. A value of another type is refused, never ignored.
+pub fn optional_switch(v: &Value, k: &str) -> Result<Option<bool>> {
+    match v[k] {
+        Value::Null => Ok(None),
+        Value::Bool(on) => Ok(Some(on)),
+        _ => Err(DomainError::invalid(format!(
+            "“{k}” must be true or false."
+        ))),
+    }
+}
+pub fn id_list(v: &Value, k: &str) -> Result<BTreeSet<String>> {
     v.get(k)
         .map(|v| {
             serde_json::from_value(v.clone())
@@ -20,15 +38,20 @@ fn set(v: &Value, k: &str) -> Result<BTreeSet<String>> {
         })
         .unwrap_or(Ok(BTreeSet::new()))
 }
-fn access(v: &Value) -> Result<Access> {
-    let a: Access = serde_json::from_value(v.clone()).map_err(|_| {
-        DomainError::invalid("App settings must have a valid mode and lists of app IDs.")
-    })?;
+/// The “settings” of an organization, a team or a member.
+pub fn app_settings(v: &Value) -> Result<Access> {
+    // A list would pass as settings with every field left out.
+    let a: Access = Some(v)
+        .filter(|v| v.is_object())
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .ok_or_else(|| {
+            DomainError::invalid("“settings” must have a valid mode and lists of app IDs.")
+        })?;
     a.validate()?;
     Ok(a)
 }
 fn description(v: &Value) -> Result<Option<String>> {
-    match v["description"].as_str() {
+    match optional_text(v, "description")? {
         Some(d) if d.len() > 4000 => Err(DomainError::invalid(
             "Team descriptions must be at most 4,000 characters.",
         )),
@@ -121,11 +144,11 @@ fn apply_action_inner(
                 c.admin,
                 "Only owners and admins can change the organization.",
             )?;
-            if let Some(n) = input.get("name").and_then(Value::as_str) {
+            if let Some(n) = optional_text(input, "name")? {
                 org.name = name(n)?;
             }
-            if let Some(logo) = input.get("logo_url") {
-                org.logo_url = logo_url(logo.as_str())?;
+            if input.get("logo_url").is_some() {
+                org.logo_url = logo_url(optional_text(input, "logo_url")?)?;
             }
             if let Some(p) = input.get("admin_team_permissions") {
                 require(c.owner, "Only owners can change Admins can manage teams.")?;
@@ -171,7 +194,7 @@ fn apply_action_inner(
             if input.get("name").is_some() || input.get("description").is_some() {
                 require(c.team_structure, "You cannot rename or describe teams.")?;
             }
-            if let Some(n) = input["name"].as_str() {
+            if let Some(n) = optional_text(input, "name")? {
                 let n = name(n)?;
                 if org
                     .teams
@@ -187,7 +210,7 @@ fn apply_action_inner(
             if let Some(d) = description(input)? {
                 org.teams.get_mut(&id).unwrap().description = d;
             }
-            if let Some(a) = input["admin_team"].as_bool() {
+            if let Some(a) = optional_switch(input, "admin_team")? {
                 require(
                     c.team_settings && c.manage_admins,
                     "Changing an admin team requires team-settings and Manage admins authority.",
@@ -316,7 +339,7 @@ fn apply_action_inner(
             }
             let m = org.members.get_mut(&member).unwrap();
             m.admin = admin;
-            if let Some(v) = input["manage_admins"].as_bool() {
+            if let Some(v) = optional_switch(input, "manage_admins")? {
                 m.manage_admins = v && admin;
             }
             if !admin {
@@ -497,7 +520,7 @@ fn apply_action_inner(
             }
             let electorate: BTreeSet<_> =
                 org.owners().into_iter().filter(|x| x != &target).collect();
-            let also_remove = input["also_remove"].as_bool().unwrap_or(true);
+            let also_remove = optional_switch(input, "also_remove")?.unwrap_or(true);
             let v = Vote {
                 id: operation.into(),
                 target: target.clone(),
@@ -601,7 +624,7 @@ fn apply_action_inner(
             match scope {
                 "org" => {
                     require(c.admin, "Only owners and admins can change org app access.")?;
-                    org.settings = access(settings)?;
+                    org.settings = app_settings(settings)?;
                     out.event("policy.org_changed", actor, None, None, settings.clone());
                 }
                 "member" => {
@@ -611,7 +634,7 @@ fn apply_action_inner(
                     )?;
                     let member = field(input, "member")?;
                     org.member(member)?;
-                    let mut a = access(settings)?;
+                    let mut a = app_settings(settings)?;
                     a.mode = Mode::Everywhere;
                     a.apps.clear();
                     org.members.get_mut(member).unwrap().settings = a;
@@ -659,14 +682,14 @@ fn apply_action_inner(
                 ));
             }
             ensure_handle_free(org, &h)?;
-            let teams = set(input, "teams")?;
-            let team_admins = set(input, "team_admins")?;
-            let admin = input["admin"].as_bool().unwrap_or(false);
-            let manage_admins = input["manage_admins"].as_bool().unwrap_or(false);
+            let teams = id_list(input, "teams")?;
+            let team_admins = id_list(input, "team_admins")?;
+            let admin = optional_switch(input, "admin")?.unwrap_or(false);
+            let manage_admins = optional_switch(input, "manage_admins")?.unwrap_or(false);
             validate_new_member(org, actor, &teams, &team_admins, admin, manage_admins)?;
             let settings = input
                 .get("settings")
-                .map(access)
+                .map(app_settings)
                 .transpose()?
                 .unwrap_or_default();
             if !c.admin && (!settings.extra_apps.is_empty() || !settings.excluded_apps.is_empty()) {
@@ -749,7 +772,7 @@ fn apply_action_inner(
             let member = field(input, "member")?.to_owned();
             org.member(&member)?;
             if let Some(s) = input.get("settings") {
-                let mut s = access(s)?;
+                let mut s = app_settings(s)?;
                 s.mode = Mode::Everywhere;
                 s.apps.clear();
                 org.members.get_mut(&member).unwrap().settings = s;
@@ -764,8 +787,22 @@ fn apply_action_inner(
         }
     }
     reconcile_votes(org, now, &mut out)?;
-    org.version += 1;
+    if !only_hidden(org, &out) {
+        org.version += 1;
+    }
     Ok(out)
+}
+/// Whether all that happened belongs to votes that are still open. The version counts the changes that
+/// every owner can see, so it counts a vote when it ends.
+fn only_hidden(org: &Organization, out: &Outcome) -> bool {
+    let hidden = |e: &Event| {
+        e.hidden_from.is_some()
+            && e.data["vote"]
+                .as_str()
+                .and_then(|id| org.votes.get(id))
+                .is_some_and(|v| v.status == "open")
+    };
+    !out.policies_changed && !out.events.is_empty() && out.events.iter().all(hidden)
 }
 pub fn ensure_handle_free(org: &Organization, h: &str) -> Result<()> {
     if org.members.values().any(|m| {
@@ -850,7 +887,7 @@ fn set_team_policy(org: &mut Organization, actor: &str, id: &str, s: &Value) -> 
         "You cannot change this team's settings.",
     )?;
     let c = org.capabilities(actor);
-    let mut a = access(s)?;
+    let mut a = app_settings(s)?;
     a.mode = Mode::Everywhere;
     a.apps.clear();
     if !c.team_settings

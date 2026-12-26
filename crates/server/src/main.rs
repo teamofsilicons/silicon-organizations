@@ -15,10 +15,11 @@ use sha2::{Digest, Sha256};
 use silicon_accounts_client::AccountsClient;
 use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 mod api;
 mod contacts;
 mod integrations;
+mod links;
 mod live;
 mod logos;
 mod notifications;
@@ -34,11 +35,41 @@ pub struct App {
     pub catalog_ready: Arc<std::sync::atomic::AtomicBool>,
     pub live_changes: tokio::sync::broadcast::Sender<Option<String>>,
     pub live_slots: Arc<tokio::sync::Semaphore>,
+    /// Transactions that may wait for another service at the same time, see `begin_long`.
+    pub turns: Arc<tokio::sync::Semaphore>,
+    /// Becomes true when this server has to stop.
+    pub stop: Arc<tokio::sync::watch::Sender<bool>>,
+}
+/// A transaction that stays open while another service answers.
+pub struct LongTx {
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    _turn: tokio::sync::OwnedSemaphorePermit,
+}
+impl LongTx {
+    pub async fn commit(self) -> std::result::Result<(), sqlx::Error> {
+        self.tx.commit().await
+    }
+}
+impl std::ops::Deref for LongTx {
+    type Target = sqlx::Transaction<'static, sqlx::Postgres>;
+    fn deref(&self) -> &Self::Target {
+        &self.tx
+    }
+}
+impl std::ops::DerefMut for LongTx {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.tx
+    }
 }
 pub struct Config {
     pub accounts_url: String,
+    /// Where people sign in: set, or asked from the Accounts backend once.
+    pub accounts_pages: tokio::sync::OnceCell<String>,
     pub app_secret: String,
+    /// This service's pages, for links a person opens.
     pub public_url: String,
+    /// This service's own address, for links a program or an image tag loads.
+    pub backend_url: String,
     pub apps_url: String,
     pub contacts_url: reqwest::Url,
     pub ting_url: String,
@@ -49,6 +80,32 @@ pub struct Config {
 impl App {
     pub fn app(&self) -> silicon_accounts_client::AppClient<'_> {
         self.accounts.as_app(APP_ID, &self.config.app_secret)
+    }
+    /// For a transaction that waits for another service, or that saves something beside itself on a
+    /// second connection. There are fewer turns than connections, so that second one, and every
+    /// short question, always finds a free connection.
+    pub async fn begin_long(&self) -> ApiResult<LongTx> {
+        let turn = self.turns.clone().acquire_owned();
+        let Ok(turn) = tokio::time::timeout(Duration::from_secs(20), turn).await else {
+            return Err(DomainError::new(
+                503,
+                "server_busy",
+                "Too many changes are being made right now.",
+                "Retry shortly with the same idempotency key.",
+            )
+            .into());
+        };
+        Ok(LongTx {
+            _turn: turn.map_err(internal)?,
+            tx: self.db.begin().await?,
+        })
+    }
+    pub fn stopping(&self) -> bool {
+        *self.stop.borrow()
+    }
+    /// Waits until this server has to stop.
+    pub async fn stopped(&self) {
+        let _ = self.stop.subscribe().wait_for(|stop| *stop).await;
     }
     pub fn seal(&self, value: &Value) -> ApiResult<String> {
         let mut nonce = [0u8; 12];
@@ -96,6 +153,13 @@ impl From<sqlx::Error> for ApiError {
             .is_some_and(|e| e.is_unique_violation())
         {
             return DomainError::conflict("An operation or identifier already exists. Refresh and retry the original request.").into();
+        }
+        // PostgreSQL keeps every character but this one.
+        if e.as_database_error()
+            .and_then(|e| e.code())
+            .is_some_and(|code| matches!(&*code, "22021" | "22P05"))
+        {
+            return DomainError::invalid("Text must not contain the character U+0000.").into();
         }
         tracing::error!(error=%e,"database operation failed");
         internal(
@@ -315,14 +379,25 @@ pub async fn prepared(app: &App, operation: &str, step: &str, body: &Value) -> A
     Ok(value)
 }
 pub async fn load(app: &App, org: &str) -> ApiResult<Organization> {
+    load_with(app, &app.db, org).await
+}
+/// Inside a transaction, read with it: a second connection may not be free.
+pub async fn load_with<'c>(
+    app: &App,
+    db: impl sqlx::PgExecutor<'c>,
+    org: &str,
+) -> ApiResult<Organization> {
     let v: Option<Value> = sqlx::query_scalar("SELECT state FROM organizations WHERE org_id=$1")
         .bind(org)
-        .fetch_optional(&app.db)
+        .fetch_optional(db)
         .await?;
-    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
-        .map_err(internal)
+    links::open(
+        app,
+        v.ok_or_else(|| DomainError::missing("Organization not found."))?,
+    )
 }
 pub async fn locked(
+    app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &str,
 ) -> ApiResult<Organization> {
@@ -331,16 +406,25 @@ pub async fn locked(
             .bind(org)
             .fetch_optional(&mut **tx)
             .await?;
-    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
-        .map_err(internal)
+    links::open(
+        app,
+        v.ok_or_else(|| DomainError::missing("Organization not found."))?,
+    )
 }
 pub async fn save_org(
+    app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &Organization,
 ) -> ApiResult<()> {
+    let members: Option<Value> =
+        sqlx::query_scalar("SELECT state->'members' FROM organizations WHERE org_id=$1")
+            .bind(&org.org_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
     sqlx::query("UPDATE organizations SET state=$2,updated_at=$3 WHERE org_id=$1")
         .bind(&org.org_id)
-        .bind(serde_json::to_value(org).map_err(internal)?)
+        .bind(links::close(app, org, members.as_ref())?)
         .bind(now())
         .execute(&mut **tx)
         .await?;
@@ -407,16 +491,53 @@ pub async fn effects(
     }
     Ok(())
 }
-async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
-    sqlx::query("SELECT 1").execute(&app.db).await?;
-    Ok(Json(
-        json!({"ready":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}),
-    ))
+/// The program runs. It asks nobody.
+async fn healthz() -> Json<Value> {
+    Json(json!({"alive":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}))
+}
+/// It can work: its database answers, and it is not about to stop. Other services do not count.
+async fn readyz(State(app): State<App>) -> Response {
+    let database = async {
+        let question = sqlx::query("SELECT 1").execute(&app.db);
+        matches!(
+            tokio::time::timeout(Duration::from_secs(3), question).await,
+            Ok(Ok(_))
+        )
+    };
+    let ready = !app.stopping() && database.await;
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let body = json!({"ready":ready,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")});
+    (status, Json(body)).into_response()
 }
 async fn meta(State(app): State<App>) -> Json<Value> {
+    let (pages, backend) = (&app.config.public_url, &app.config.backend_url);
+    let accounts_pages = accounts_pages(&app)
+        .await
+        .inspect_err(|e| tracing::warn!(error=%e,"the Accounts sign-in address is unknown"))
+        .ok();
     Json(
-        json!({"app_id":APP_ID,"accounts_url":app.config.accounts_url,"public_url":app.config.public_url,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{}/docs",app.config.public_url),"interface_api_documentation_url":format!("{}/docs/interfaces",app.config.public_url),"openapi_url":format!("{}/v1/openapi.json",app.config.public_url),"telemetry":false}),
+        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/v1/openapi.json"),"telemetry":false}),
     )
+}
+/// A company that runs its own Accounts sets only its backend; the sign-in page is read from there.
+async fn accounts_pages(app: &App) -> anyhow::Result<&String> {
+    app.config
+        .accounts_pages
+        .get_or_try_init(|| async {
+            let found = app.accounts.oidc_discovery().await?;
+            let page = reqwest::Url::parse(&found.authorization_endpoint)?;
+            // Accounts itself may be a copy that still names the live page.
+            if is_practice(&app.config.environment) && endpoints::is_live(page.as_str()) {
+                anyhow::bail!("Accounts names the live sign-in page. Set SILICON_ACCOUNTS_URL.");
+            }
+            endpoints::address(&page.origin().ascii_serialization())
+                .map_err(|e| anyhow::anyhow!(e.message))
+        })
+        .await
 }
 fn configure_tls() {
     // Accounts/reqwest and Ting enable different rustls providers. WebSocket TLS
@@ -447,14 +568,209 @@ async fn secure_ting_receiver_connects() {
     drop(receiver);
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn env(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.into())
+}
+/// One JSON object per line, except on a developer's own computer.
+fn configure_logs() {
+    let logs = tracing_subscriber::fmt().with_env_filter(env("ORGANIZATIONS_LOG", "info"));
+    if env("ORGANIZATIONS_ENVIRONMENT", "development") == "development" {
+        logs.init();
+    } else {
+        logs.json().flatten_event(true).init();
+    }
+}
+
+fn main() -> anyhow::Result<()> {
     configure_tls();
-    tracing_subscriber::fmt()
-        .with_env_filter(std::env::var("ORGANIZATIONS_LOG").unwrap_or_else(|_| "info".into()))
-        .init();
-    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+    configure_logs();
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    // Tokio reads this setting by itself. Without it, it would start a thread for every core of the
+    // machine, which is far more than one small copy may use.
+    if env("TOKIO_WORKER_THREADS", "").is_empty() {
+        runtime.worker_threads(2);
+    }
+    let runtime = runtime.enable_all().build()?;
+    let command = std::env::args().nth(1);
+    let result = match command.as_deref() {
+        None | Some("serve") => runtime.block_on(serve()),
+        Some("migrate") => runtime.block_on(async { migrate(&database(1).await?).await }),
+        Some(other) => Err(anyhow::anyhow!(
+            "Unknown command “{other}”. Use serve or migrate."
+        )),
+    };
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result
+}
+
+/// Only `production` uses our live services by itself, and a developer's own computer as before.
+/// Any other copy, such as one that practises with copied data, could send real people messages. It
+/// must be told every address, and may not be told a live one.
+fn is_practice(environment: &str) -> bool {
+    !matches!(environment, "production" | "development")
+}
+fn check_practice(
+    environment: &str,
+    setting: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<()> {
+    if !is_practice(environment) {
+        return Ok(());
+    }
+    for (endpoint, needed) in [
+        (&endpoints::ACCOUNTS_BACKEND, true),
+        (&endpoints::TING_BACKEND, true),
+        (&endpoints::CONTACTS_BACKEND, true),
+        (&endpoints::APPS_BACKEND, true),
+        (&endpoints::ORGANIZATIONS_BACKEND, true),
+        // Without it, Accounts is asked.
+        (&endpoints::ACCOUNTS, false),
+    ] {
+        let name = endpoint.env;
+        match setting(name).filter(|value| !value.trim().is_empty()) {
+            None if needed => anyhow::bail!(
+                "{name} is missing. With ORGANIZATIONS_ENVIRONMENT “{environment}” every address must be set, so that nothing reaches a live service."
+            ),
+            Some(value) if endpoints::is_live(&value) => anyhow::bail!(
+                "{name} is the address of a live service. Only ORGANIZATIONS_ENVIRONMENT “production” may use it, not “{environment}”."
+            ),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn only_production_reaches_live_services_without_being_told() {
+    let own = |name: &str| Some(format!("http://{}.localhost:8080", name.to_lowercase()));
+    let check = |environment: &str, changed: &str, value: Option<&str>| {
+        check_practice(environment, |name| {
+            if name == changed {
+                value.map(str::to_owned)
+            } else {
+                own(name)
+            }
+        })
+        .map_err(|e| e.to_string())
+    };
+    let needed = [
+        "SILICON_ACCOUNTS_BACKEND_URL",
+        "SILICON_TING_BACKEND_URL",
+        "SILICON_CONTACTS_BACKEND_URL",
+        "SILICON_APPS_BACKEND_URL",
+        "SILICON_ORGANIZATIONS_BACKEND_URL",
+    ];
+    // A misspelled or empty name is not production either.
+    for environment in ["practice", "test", "Production", ""] {
+        for name in needed {
+            for value in [None, Some(" "), Some("https://ting.teamofsilicons.com")] {
+                let refused = check(environment, name, value).unwrap_err();
+                assert!(refused.contains(name), "{refused}");
+            }
+        }
+        let page = "SILICON_ACCOUNTS_URL";
+        assert!(check(environment, page, None).is_ok());
+        assert!(check(environment, page, Some(endpoints::ACCOUNTS.default)).is_err());
+    }
+    for environment in ["production", "development"] {
+        assert!(check_practice(environment, |_| None).is_ok());
+    }
+    // Contacts takes the same addresses as the others, but no path.
+    assert!(contacts::origin("http://contacts.localhost:8080").is_ok());
+    for wrong in ["http://contacts.example", "https://contacts.example/v1"] {
+        let refused = contacts::origin(wrong).unwrap_err().to_string();
+        assert!(
+            refused.contains("SILICON_CONTACTS_BACKEND_URL"),
+            "{refused}"
+        );
+    }
+}
+
+async fn database(connections: u32) -> anyhow::Result<PgPool> {
+    let url = env(
+        "ORGANIZATIONS_DATABASE_URL",
+        "postgres://postgres@127.0.0.1:5548/organizations",
+    );
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(connections)
+        .connect(&url)
+        .await
+        .map_err(|e| unreadable_certificate(&url).unwrap_or_else(|| e.into()))
+}
+/// The database library only says “No such file”. This says which one, and nothing else of the
+/// address, which can hold a password.
+fn unreadable_certificate(database: &str) -> Option<anyhow::Error> {
+    let database = reqwest::Url::parse(database).ok()?;
+    let (_, path) = database
+        .query_pairs()
+        .filter(|(name, _)| matches!(&**name, "sslrootcert" | "ssl-root-cert" | "ssl-ca"))
+        .last()?;
+    let error = std::fs::read(&*path).err()?;
+    Some(anyhow::anyhow!(
+        "The certificate file of the database cannot be read: {path} ({error}). “sslrootcert” in ORGANIZATIONS_DATABASE_URL names it."
+    ))
+}
+#[cfg(test)]
+#[test]
+fn a_missing_certificate_file_is_named_without_the_rest_of_the_address() {
+    let named = |file: &str| {
+        unreadable_certificate(&format!(
+            "postgres://somebody:hidden@database.example/organizations?sslmode=verify-full{file}"
+        ))
+        .map(|e| e.to_string())
+    };
+    let said = named("&sslrootcert=/nowhere/rds.pem").unwrap();
+    assert!(said.contains("certificate file of the database"), "{said}");
+    assert!(said.contains("/nowhere/rds.pem"), "{said}");
+    for private in ["somebody", "hidden", "database.example"] {
+        assert!(!said.contains(private), "{said}");
+    }
+    assert_eq!(named(""), None);
+    let readable = concat!("&sslrootcert=", env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    assert_eq!(named(readable), None);
+}
+/// Brings the database up to date. It leaves changes of a newer version alone, so that an older
+/// version can still be started.
+async fn migrate(db: &PgPool) -> anyhow::Result<()> {
+    let mut migrator = sqlx::migrate!("../../migrations");
+    migrator.set_ignore_missing(true).run(db).await?;
+    tracing::info!("the database is up to date");
+    Ok(())
+}
+/// `serve` changes no tables. Without the ones it needs it says so at once.
+async fn check_migrated(db: &PgPool) -> anyhow::Result<()> {
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(db)
+            .await
+            .unwrap_or_default();
+    match sqlx::migrate!("../../migrations")
+        .iter()
+        .find(|change| !applied.contains(&change.version))
+    {
+        Some(change) => Err(anyhow::anyhow!(
+            "The database lacks change {}. Run “organizations-api migrate” first.",
+            change.version
+        )),
+        None => Ok(()),
+    }
+}
+async fn stop_signal() -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = terminate.recv() => Ok(()),
+        interrupted = tokio::signal::ctrl_c() => interrupted,
+    }
+}
+/// After the signal, requests are still accepted for this long: whoever sends them needs a moment
+/// to notice that `/readyz` says no.
+const STOP_ACCEPTING: Duration = Duration::from_secs(5);
+/// Then what is running may finish. Work that takes longer is done again later, by its saved key.
+const STOP_WITHIN: Duration = Duration::from_secs(23);
+
+async fn serve() -> anyhow::Result<()> {
     let environment = env("ORGANIZATIONS_ENVIRONMENT", "development");
+    check_practice(&environment, |name| std::env::var(name).ok())?;
     let secret = env("ORGANIZATIONS_SESSION_KEY", "");
     if secret.len() < 32 {
         return Err(anyhow::anyhow!(
@@ -467,28 +783,38 @@ async fn main() -> anyhow::Result<()> {
             "ORGANIZATIONS_APP_SECRET must be the official Accounts app credential."
         ));
     }
+    let url = |endpoint: &endpoints::Endpoint, development: Option<&str>| {
+        let local = development.filter(|_| environment != "production");
+        endpoint
+            .resolve(None, local)
+            .map_err(|e| anyhow::anyhow!("{}: {}", endpoint.env, e.message))
+    };
+    let accounts_url = url(&endpoints::ACCOUNTS_BACKEND, None)?;
+    let accounts_pages = std::env::var(endpoints::ACCOUNTS.env).is_ok_and(|v| !v.trim().is_empty())
+        || accounts_url == endpoints::ACCOUNTS_BACKEND.default;
     let config = Config {
-        accounts_url: env(
-            "ORGANIZATIONS_ACCOUNTS_URL",
-            "https://accounts.teamofsilicons.com",
-        ),
+        accounts_pages: tokio::sync::OnceCell::new_with(if accounts_pages {
+            Some(url(&endpoints::ACCOUNTS, None)?)
+        } else {
+            None
+        }),
+        accounts_url,
         app_secret,
-        public_url: env("ORGANIZATIONS_PUBLIC_URL", "http://localhost:8661"),
-        contacts_url: contacts::origin(&env(
-            "ORGANIZATIONS_CONTACTS_URL",
-            "https://contacts.teamofsilicons.com",
-        ))?,
-        apps_url: env("ORGANIZATIONS_APPS_URL", "https://apps.teamofsilicons.com"),
-        ting_url: env(
-            "ORGANIZATIONS_TING_URL",
-            "https://backend.ting.teamofsilicons.com",
-        ),
+        public_url: url(&endpoints::ORGANIZATIONS, Some("http://localhost:8661"))?,
+        backend_url: url(
+            &endpoints::ORGANIZATIONS_BACKEND,
+            Some("http://localhost:8660"),
+        )?,
+        contacts_url: contacts::origin(&url(&endpoints::CONTACTS_BACKEND, None)?)?,
+        apps_url: url(&endpoints::APPS_BACKEND, None)?,
+        ting_url: url(&endpoints::TING_BACKEND, None)?,
         ting_app_id: env("ORGANIZATIONS_TING_APP_ID", "ting"),
         delivery: env("ORGANIZATIONS_DELIVERY", "live"),
         environment,
     };
     if config.environment == "production"
         && (!config.public_url.starts_with("https://")
+            || !config.backend_url.starts_with("https://")
             || !config.accounts_url.starts_with("https://")
             || config.delivery != "live")
     {
@@ -496,14 +822,14 @@ async fn main() -> anyhow::Result<()> {
             "Production requires HTTPS URLs and live delivery."
         ));
     }
-    let db = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(15)
-        .connect(&env(
-            "ORGANIZATIONS_DATABASE_URL",
-            "postgres://postgres@127.0.0.1:5548/organizations",
-        ))
-        .await?;
-    sqlx::migrate!("../../migrations").run(&db).await?;
+    let connections: u32 = env("ORGANIZATIONS_DATABASE_CONNECTIONS", "5").parse()?;
+    if connections < 3 {
+        return Err(anyhow::anyhow!(
+            "ORGANIZATIONS_DATABASE_CONNECTIONS must be 3 or more."
+        ));
+    }
+    let db = database(connections).await?;
+    check_migrated(&db).await?;
     let state = App {
         db,
         accounts: AccountsClient::new(&config.accounts_url)?,
@@ -515,17 +841,21 @@ async fn main() -> anyhow::Result<()> {
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         live_changes: tokio::sync::broadcast::channel(256).0,
         live_slots: Arc::new(tokio::sync::Semaphore::new(128)),
+        // One connection listens for changes, one stays free for short questions.
+        turns: Arc::new(tokio::sync::Semaphore::new(connections as usize - 2)),
+        stop: Arc::new(tokio::sync::watch::channel(false).0),
         cipher: Arc::new(
             Aes256Gcm::new_from_slice(&Sha256::digest(secret))
                 .map_err(|_| anyhow::anyhow!("Invalid key"))?,
         ),
     };
     let worker_state = state.clone();
-    tokio::spawn(async move { worker::run(worker_state).await });
+    let worker = tokio::spawn(async move { worker::run(worker_state).await });
     tokio::spawn(live::listen_changes(state.clone()));
+    let stopping = state.clone();
     let router = Router::new()
-        .route("/healthz", get(health))
-        .route("/readyz", get(health))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/v1/meta", get(meta))
         .route(
             "/v1/openapi.json",
@@ -578,10 +908,29 @@ async fn main() -> anyhow::Result<()> {
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind,"Organizations API ready");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let closing = stopping.clone();
+    let mut server = tokio::spawn(
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                closing.stopped().await;
+                tokio::time::sleep(STOP_ACCEPTING).await;
+            })
+            .into_future(),
+    );
+    tokio::select! {
+        ended = &mut server => return Ok(ended??),
+        signal = stop_signal() => signal?,
+    }
+    tracing::info!("stopping");
+    stopping.stop.send_replace(true);
+    let finished = async { tokio::join!(server, worker) };
+    match tokio::time::timeout(STOP_WITHIN, finished).await {
+        Ok((server, worker)) => {
+            server??;
+            worker?;
+            tracing::info!("stopped");
+        }
+        Err(_) => tracing::warn!("stopped before everything was finished"),
+    }
     Ok(())
 }

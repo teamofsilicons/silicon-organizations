@@ -14,17 +14,19 @@ function setup() {
   let refreshed = 0, closed = 0, switched = 0;
   const stop = startLiveStream({ org: "example", account: "work-1",
     refresh: () => refreshed++, closed: () => closed++, accountChanged: () => switched++,
-    source: (url) => {
-      assert.equal(url, "/api/orgs/orgs/example/events");
+    source: async (org) => {
+      assert.equal(org, "example");
       const source = new Source(); sources.push(source); return source;
     } });
   return { sources, stop, counts: () => ({refreshed, closed, switched}) };
 }
+/** Let the stream's address arrive; the timers in these tests are mocked. */
+const opened = () => new Promise((resolve) => setImmediate(resolve));
 const ready = { session_id: "recv_1", org_id: "example", account_uuid: "work-1" };
 
-test("fresh sessions resync and duplicate hints are coalesced", (t) => {
+test("fresh sessions resync and duplicate hints are coalesced", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const run = setup(); t.after(run.stop);
+  const run = setup(); t.after(run.stop); await opened();
   run.sources[0].emit("ready", ready);
   run.sources[0].emit("refresh"); run.sources[0].emit("refresh");
   t.mock.timers.tick(150);
@@ -32,11 +34,11 @@ test("fresh sessions resync and duplicate hints are coalesced", (t) => {
   t.mock.timers.tick(30000);
   assert.equal(run.counts().refreshed, 1);
 });
-test("reconnect gets a new session, ignores old events, and cleanup prevents reconnect", (t) => {
+test("reconnect gets a new session, ignores old events, and cleanup prevents reconnect", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const run = setup(); t.after(run.stop);
+  const run = setup(); t.after(run.stop); await opened();
   run.sources[0].emit("ready", ready); t.mock.timers.tick(150);
-  run.sources[0].emit("error"); t.mock.timers.tick(1300);
+  run.sources[0].emit("error"); t.mock.timers.tick(1300); await opened();
   assert.equal(run.sources.length, 2);
   assert.ok(run.sources[0].closed);
   run.sources[0].emit("closed");
@@ -44,25 +46,72 @@ test("reconnect gets a new session, ignores old events, and cleanup prevents rec
   run.sources[1].emit("ready", {...ready, session_id:"recv_2"});
   t.mock.timers.tick(150);
   assert.equal(run.counts().refreshed, 2);
-  run.sources[1].emit("error"); run.stop(); t.mock.timers.tick(60000);
+  run.sources[1].emit("error"); run.stop(); t.mock.timers.tick(60000); await opened();
   assert.equal(run.sources.length, 2);
 });
-test("revocation and account switches stop without reusing cached authority", (t) => {
+test("viewers sent away together come back spread out, and wait longer each time", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const first = setup(); t.after(first.stop);
+  const random = t.mock.method(Math, "random", () => 0);
+  const waits = async (value: number) => {
+    random.mock.mockImplementation(() => value);
+    const run = setup(); await opened();
+    const found: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      run.sources[i].emit("ready", ready);
+      run.sources[i].emit("reconnect");
+      let waited = 0;
+      while (run.sources.length === i + 1) { t.mock.timers.tick(50); waited += 50; await opened(); }
+      found.push(waited);
+    }
+    run.stop();
+    return found;
+  };
+  assert.deepEqual(await waits(0), [250, 2000, 4000, 8000]);
+  assert.deepEqual(await waits(1), [3000, 2500, 5000, 10000]);
+});
+test("revocation and account switches stop without reusing cached authority", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const first = setup(); t.after(first.stop); await opened();
   first.sources[0].emit("closed");
   t.mock.timers.tick(60000);
   assert.deepEqual(first.counts(), {refreshed:0, closed:1, switched:0});
   assert.equal(first.sources.length, 1);
-  const second = setup(); t.after(second.stop);
+  const second = setup(); t.after(second.stop); await opened();
   second.sources[0].emit("ready", {...ready, account_uuid:"other-account"});
   t.mock.timers.tick(60000);
   assert.deepEqual(second.counts(), {refreshed:0, closed:0, switched:1});
   assert.equal(second.sources.length, 1);
 });
-test("disconnected views fall back to ordinary reads", (t) => {
+test("disconnected views fall back to ordinary reads", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const run = setup(); t.after(run.stop);
+  const run = setup(); t.after(run.stop); await opened();
   t.mock.timers.tick(30000); t.mock.timers.tick(150);
   assert.equal(run.counts().refreshed, 1);
+});
+test("a page asks its own site for the address, then listens to the backend", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const real = { fetch: globalThis.fetch, EventSource: globalThis.EventSource };
+  t.after(() => Object.assign(globalThis, real));
+  const asked: string[] = [], listened: string[] = [];
+  let status = 503;
+  const url = "https://backend.orgs.example/v1/orgs/example/events?ticket=once";
+  Object.assign(globalThis, {
+    fetch: async (path: string, init: RequestInit) => {
+      asked.push(`${init.method} ${path}`);
+      return Response.json({ url }, { status });
+    },
+    EventSource: class extends Source {
+      constructor(address: string) { super(); listened.push(address); }
+    },
+  });
+  const stop = startLiveStream({ org: "example", account: "work-1",
+    refresh: () => {}, closed: () => {}, accountChanged: () => {} });
+  t.after(stop);
+  for (let i = 0; i < 4; i++) await opened();
+  assert.deepEqual(listened, []);
+  status = 201;
+  t.mock.timers.tick(1300);
+  for (let i = 0; i < 4; i++) await opened();
+  assert.deepEqual(asked, Array(2).fill("POST /api/orgs/orgs/example/events/tickets"));
+  assert.deepEqual(listened, [url]);
 });

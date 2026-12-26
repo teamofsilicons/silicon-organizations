@@ -2,6 +2,7 @@
 import { ArrowUpRight } from "lucide-react";
 import identity from "@/assets/landing/identity.svg";
 import tosMark from "@/assets/landing/tos-mark.svg";
+import { companyPages } from "@/lib/server/endpoints";
 import styles from "./reading.module.css";
 
 function Spark({
@@ -123,7 +124,7 @@ export function TeamOfSilicons() {
   return (
     <a
       className={styles.source}
-      href="https://teamofsilicons.com"
+      href={companyPages()}
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Visit Team of Silicons (opens in a new tab)"

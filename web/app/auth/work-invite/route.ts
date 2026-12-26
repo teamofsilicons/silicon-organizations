@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
-import { accountsOrigin, apiOrigin, publicOrigin } from "@/lib/server/config";
+import {
+  accountsPages,
+  organizationsBackend,
+  organizationsPages,
+} from "@/lib/server/endpoints";
 import { createSession } from "@/lib/server/session";
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== accountsOrigin())
+  // An unknown Accounts address refuses the request, like a wrong one.
+  const accounts = await accountsPages().catch(() => null);
+  if (!accounts || request.headers.get("origin") !== accounts)
     return Response.json(
       {
         error: {
@@ -27,7 +33,7 @@ export async function POST(request: Request) {
     );
   try {
     const response = await fetch(
-      `${apiOrigin()}/v1/invites/${encodeURIComponent(id)}/accept`,
+      `${organizationsBackend()}/v1/invites/${encodeURIComponent(id)}/accept`,
       {
         method: "POST",
         headers: {
@@ -43,7 +49,7 @@ export async function POST(request: Request) {
       return NextResponse.redirect(
         new URL(
           `/invites/${encodeURIComponent(id)}?accept=failed`,
-          publicOrigin(),
+          organizationsPages(),
         ),
         303,
       );
@@ -55,7 +61,7 @@ export async function POST(request: Request) {
         result.tokens
           ? returnTo
           : `/auth/start?return_to=${encodeURIComponent(returnTo)}`,
-        publicOrigin(),
+        organizationsPages(),
       ),
       303,
     );
@@ -63,7 +69,7 @@ export async function POST(request: Request) {
     return NextResponse.redirect(
       new URL(
         `/invites/${encodeURIComponent(id)}?accept=unavailable`,
-        publicOrigin(),
+        organizationsPages(),
       ),
       303,
     );

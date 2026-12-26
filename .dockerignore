@@ -1,0 +1,14 @@
+.git
+.github
+.dev
+target
+dist
+web
+deploy
+scripts
+tests
+understanding
+**/node_modules
+**/__pycache__
+**/.env*
+**/*.dump

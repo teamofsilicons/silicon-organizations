@@ -9,13 +9,13 @@ pub fn routes() -> Router<App> {
 }
 
 pub fn check_selection(body: &Value, uuid: &str) -> ApiResult<()> {
-    if let Some(selected) = body.get("target_uuid") {
-        if selected.as_str() != Some(uuid) {
-            return Err(DomainError::conflict(
-                "This ID now identifies a different account. Select the recipient again.",
-            )
-            .into());
-        }
+    if let Some(selected) = body.get("target_uuid")
+        && selected.as_str() != Some(uuid)
+    {
+        return Err(DomainError::conflict(
+            "This ID now identifies a different account. Select the recipient again.",
+        )
+        .into());
     }
     Ok(())
 }

@@ -1,0 +1,8 @@
+node_modules
+.next*
+.sessions
+.screens
+.env*
+.vercel
+*.log
+*.tsbuildinfo

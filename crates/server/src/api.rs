@@ -1,4 +1,5 @@
 use super::*;
+use crate::live::log_of_member;
 use std::collections::BTreeSet;
 pub fn routes() -> Router<App> {
     Router::new()
@@ -69,7 +70,7 @@ async fn auth(
         validate_token_replay(&app, &r).await?;
         return Ok(Json(r));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         let r = app.unseal(&r)?;
         validate_token_replay(&app, &r).await?;
@@ -82,7 +83,7 @@ async fn auth(
                 .exchange_code_with_key(
                     secret,
                     field(&body, "redirect_uri")?,
-                    body["code_verifier"].as_str(),
+                    optional_text(&body, "code_verifier")?,
                     &op.id,
                 )
                 .await?
@@ -146,7 +147,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>
         .await?;
     let mut invites = Vec::new();
     for state in states {
-        let org: Organization = serde_json::from_value(state).map_err(internal)?;
+        let org = links::open(&app, state)?;
         for m in org
             .members
             .values()
@@ -247,9 +248,9 @@ async fn create(
     let h = handle(field(&body, "handle")?)?;
     // Validate external URLs before reserving a permanent organization ID.
     if body.get("logo_id").is_none() {
-        logo_url(body["logo_url"].as_str())?;
+        logo_url(optional_text(&body, "logo_url")?)?;
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
@@ -275,12 +276,12 @@ async fn create(
     }
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("org:{id}"))
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM organizations WHERE org_id=$1)")
             .bind(&id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     if exists {
         return Err(DomainError::conflict("This org ID is already in use.").into());
@@ -317,9 +318,9 @@ async fn create(
         "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
     )
     .bind(&id)
-    .bind(serde_json::to_value(&org).map_err(internal)?)
+    .bind(links::close(&app, &org, None)?)
     .bind(now())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     logos::attach(&app, &mut tx, &org).await?;
     let mut outcome = Outcome::default();
@@ -415,7 +416,7 @@ pub(super) async fn action_as(
             replay_action(&app, &org_id, &a.account.uuid, &body, r, integration_app).await?,
         ));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
@@ -431,7 +432,7 @@ pub(super) async fn action_as(
             .await?,
         ));
     }
-    let mut org = locked(&mut tx, &org_id).await?;
+    let mut org = locked(&app, &mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
     if let Some(app_id) = integration_app {
         integrations::require_access(&org, &a.account.uuid, app_id)?;
@@ -660,7 +661,18 @@ pub(super) async fn action_as(
             mail,
         )
         .await?;
-        enqueue(&mut tx,Some(&org_id),"invite_notification",&format!("{}:invite-ting",op.id),json!({"invite":id,"org_name":org.name,"data":{"invite":id,"handle":i.handle,"url":format!("{}/invites/{}",app.config.public_url,id)}})).await?;
+        let mut notification = json!({"invite":id,"org_name":org.name,"data":{"invite":id,"handle":i.handle,"url":format!("{}/invites/{}",app.config.public_url,id)}});
+        if let Some(uuid) = input.get("account_uuid") {
+            notification["recipient"] = uuid.clone();
+        }
+        enqueue(
+            &mut tx,
+            Some(&org_id),
+            "invite_notification",
+            &format!("{}:invite-ting", op.id),
+            notification,
+        )
+        .await?;
         out.response["acceptance_url"] = url.into();
     }
     if action == "invite_cancel" {
@@ -692,7 +704,7 @@ pub(super) async fn action_as(
             )
             .await?;
     }
-    save_org(&mut tx, &org).await?;
+    save_org(&app, &mut tx, &org).await?;
     if let Some(app_id) = integration_app {
         for event in &mut out.events {
             event.app = Some(app_id.into());
@@ -701,9 +713,9 @@ pub(super) async fn action_as(
     effects(&mut tx, &org, &out, &op.id).await?;
     let result = if org.member(&a.account.uuid).is_ok() {
         let mut result = org.visible(&a.account.uuid)?;
-        if let Some(extra) = out.response.as_object() {
-            for (k, v) in extra {
-                result[k] = v.clone();
+        for key in RECEIPT_FIELDS {
+            if let Some(value) = out.response.get(key) {
+                result[key] = value.clone();
             }
         }
         result
@@ -715,6 +727,20 @@ pub(super) async fn action_as(
     worker::drain_authority(&app, &op.id).await?;
     Ok(Json(result))
 }
+/// What an answer to an action holds besides the organization, the first time and when it is
+/// repeated. Anything else that Accounts sends stays here.
+const RECEIPT_FIELDS: [&str; 10] = [
+    "stk",
+    "account",
+    "invite",
+    "team",
+    "offer",
+    "vote",
+    "immediate",
+    "acceptance_url",
+    "request_id",
+    "expires_at",
+];
 /// A receipt proves the action happened, not that the actor still has its old privileges.
 async fn replay_action(
     app: &App,
@@ -732,12 +758,8 @@ async fn replay_action(
     let caps = org.capabilities(actor);
     if receipt.get("stk").is_some_and(|v| !v.is_null()) {
         let allowed = if input["action"] == "silicon_create" {
-            let teams: BTreeSet<String> =
-                serde_json::from_value(input.get("teams").cloned().unwrap_or(json!([])))
-                    .map_err(internal)?;
-            let admins: BTreeSet<String> =
-                serde_json::from_value(input.get("team_admins").cloned().unwrap_or(json!([])))
-                    .map_err(internal)?;
+            let teams = id_list(input, "teams")?;
+            let admins = id_list(input, "team_admins")?;
             validate_new_member(
                 &org,
                 actor,
@@ -760,18 +782,7 @@ async fn replay_action(
         }
     }
     let mut result = org.visible(actor)?;
-    for key in [
-        "stk",
-        "account",
-        "invite",
-        "team",
-        "offer",
-        "vote",
-        "immediate",
-        "acceptance_url",
-        "request_id",
-        "expires_at",
-    ] {
+    for key in RECEIPT_FIELDS {
         if let Some(value) = receipt.get(key) {
             if key == "acceptance_url" && !caps.admin {
                 let invite = receipt["invite"]
@@ -826,21 +837,18 @@ async fn create_silicon(
     body: &Value,
     op: &str,
 ) -> ApiResult<Outcome> {
-    let teams: BTreeSet<String> =
-        serde_json::from_value(body.get("teams").cloned().unwrap_or(json!([])))
-            .map_err(internal)?;
-    let team_admins: BTreeSet<String> =
-        serde_json::from_value(body.get("team_admins").cloned().unwrap_or(json!([])))
-            .map_err(internal)?;
-    let admin = body["admin"].as_bool().unwrap_or(false);
-    let manage = body["manage_admins"].as_bool().unwrap_or(false);
+    let teams = id_list(body, "teams")?;
+    let team_admins = id_list(body, "team_admins")?;
+    let admin = optional_switch(body, "admin")?.unwrap_or(false);
+    let manage = optional_switch(body, "manage_admins")?.unwrap_or(false);
     validate_new_member(org, &a.account.uuid, &teams, &team_admins, admin, manage)?;
     let h = handle(field(body, "handle")?)?;
     ensure_handle_free(org, &h)?;
-    let settings: Access =
-        serde_json::from_value(body.get("settings").cloned().unwrap_or(json!({})))
-            .map_err(internal)?;
-    settings.validate()?;
+    let settings = body
+        .get("settings")
+        .map(app_settings)
+        .transpose()?
+        .unwrap_or_default();
     if !org.capabilities(&a.account.uuid).admin
         && (!settings.extra_apps.is_empty() || !settings.excluded_apps.is_empty())
     {
@@ -884,7 +892,7 @@ async fn create_silicon(
     org.version += 1;
     let mut out = Outcome {
         policies_changed: true,
-        response: result,
+        response: json!({"account":work,"stk":result["stk"]}),
         ..Default::default()
     };
     out.event(
@@ -965,7 +973,7 @@ async fn answer_invite(
     } else {
         None
     };
-    let proof = body["invitation_proof"].as_str();
+    let proof = optional_text(&body, "invitation_proof")?;
     if a.is_none() && proof.is_none() {
         return Err(DomainError::new(
             401,
@@ -988,7 +996,7 @@ async fn answer_invite(
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(r));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         let result = app.unseal(&r)?;
@@ -1000,9 +1008,10 @@ async fn answer_invite(
     }
     let org_id: Option<String> = sqlx::query_scalar("SELECT org_id FROM invitations WHERE id=$1")
         .bind(&id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
     let mut org = locked(
+        &app,
         &mut tx,
         &org_id.ok_or_else(|| DomainError::missing("Invitation not found."))?,
     )
@@ -1126,10 +1135,10 @@ async fn answer_invite(
         .or_else(|| result.pointer("/work_account/uuid").and_then(Value::as_str))
     {
         sqlx::query("UPDATE people_invitations SET recipient=$2 WHERE invitation_id=$1 AND recipient IS NULL")
-            .bind(&id).bind(peer).execute(&mut *tx).await?;
+            .bind(&id).bind(peer).execute(&mut **tx).await?;
     }
     org.version += 1;
-    save_org(&mut tx, &org).await?;
+    save_org(&app, &mut tx, &org).await?;
     effects(&mut tx, &org, &out, &op.id).await?;
     finish(&app, &mut tx, &op.id, &result).await?;
     tx.commit().await?;
@@ -1198,12 +1207,23 @@ async fn logs(
         || ["member", "team", "app", "kind", "from", "to"]
             .iter()
             .any(|k| q.contains_key(*k));
+    let ended_votes = org.ended_votes(&a.account.uuid);
     let rows = sqlx::query(if newest_first {
-        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3"
+        concat!(
+            "SELECT id,occurred_at,kind,actor,member,team,app,data ",
+            log_of_member!(),
+            " AND id<$4 ORDER BY id DESC LIMIT $5"
+        )
     } else {
-        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3"
+        concat!(
+            "SELECT id,occurred_at,kind,actor,member,team,app,data ",
+            log_of_member!(),
+            " AND id>$4 ORDER BY id LIMIT $5"
+        )
     })
     .bind(&org_id)
+    .bind(&a.account.uuid)
+    .bind(&ended_votes)
     .bind(from)
     .bind(if exporting {
         i64::MAX
@@ -1218,16 +1238,7 @@ async fn logs(
     let mut cursor = from;
     for r in rows {
         cursor = r.get("id");
-        let hidden: Option<String> = r.get("hidden_from");
         let data: Value = r.get("data");
-        if hidden.as_deref() == Some(&a.account.uuid)
-            && data["vote"]
-                .as_str()
-                .and_then(|id| org.votes.get(id))
-                .is_some_and(|v| v.status == "open")
-        {
-            continue;
-        }
         let member: Option<String> = r.get("member");
         let team: Option<String> = r.get("team");
         let actor_id: String = r.get("actor");
@@ -1305,11 +1316,13 @@ async fn logs(
             .into_response())
     } else {
         let has_more: bool = sqlx::query_scalar(if newest_first {
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id<$2)"
+            concat!("SELECT EXISTS(SELECT 1 ", log_of_member!(), " AND id<$4)")
         } else {
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)"
+            concat!("SELECT EXISTS(SELECT 1 ", log_of_member!(), " AND id>$4)")
         })
         .bind(&org_id)
+        .bind(&a.account.uuid)
+        .bind(&ended_votes)
         .bind(cursor)
         .fetch_one(&app.db)
         .await?;
@@ -1354,7 +1367,8 @@ async fn report(
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
     let message = field(&body, "message")?;
-    if message.len() > 20000 || body["pr"].as_str().is_some_and(|pr| pr.len() > 2048) {
+    let pr = optional_text(&body, "pr")?;
+    if message.len() > 20000 || pr.is_some_and(|pr| pr.len() > 2048) {
         return Err(DomainError::invalid(
             "A report must be at most 20,000 characters and its PR link at most 2,048.",
         )
@@ -1374,7 +1388,7 @@ async fn report(
         "shubhastro2@gmail.com",
         "bugs@teamofsilicons.com",
     ] {
-        enqueue(&mut tx,None,"report",&format!("{}:{recipient}",op.id),json!({"to_email":recipient,"subject":"Silicon Organizations bug report","text_body":format!("From {} ({})\n\n{}\n\nPR: {}",a.account.id,a.account.uuid,message,body["pr"].as_str().unwrap_or("not supplied")),"kind":"bug_report"})).await?;
+        enqueue(&mut tx,None,"report",&format!("{}:{recipient}",op.id),json!({"to_email":recipient,"subject":"Silicon Organizations bug report","text_body":format!("From {} ({})\n\n{}\n\nPR: {}",a.account.id,a.account.uuid,message,pr.unwrap_or("not supplied")),"kind":"bug_report"})).await?;
     }
     let r = json!({"report_id":op.id,"queued":true});
     finish(&app, &mut tx, &op.id, &r).await?;

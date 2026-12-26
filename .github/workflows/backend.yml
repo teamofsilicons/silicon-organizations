@@ -1,0 +1,136 @@
+# From a change of the backend to production. How it goes live: DEPLOYS.md in teamofsilicons/silicon-infrastructure.
+#   A pull request: lint and all Rust tests, and next to them the shared check, which builds the image and runs all
+#   backend tests against it (deploy/pods/test.sh). No secret is used. Its branch needs no other tests, next/pods too.
+#   A push to main: lint and all Rust tests, then the shared deploy workflow. It builds and tests the image first, and
+#   deploys only when SILICON_DEPLOYS=on.
+# The website is checked in tests.yml, by hand.
+name: Backend
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# Pull requests: only the newest commit is checked. main: one release at a time and in order, and of the waiting ones
+# only the newest stays. It contains the others.
+concurrency:
+  group: backend-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # With `paths:` above, a pull request that changes nothing here would start nothing, and a locked main would wait for ever.
+  changed:
+    name: What changed
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      backend: ${{ steps.look.outputs.backend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: look
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Everything counts, except what surely isn't part of the backend. When in doubt, it is tested. docs/ counts,
+          # because the server and the command line contain its texts.
+          backend=true
+          if [ -n "$BASE" ] && changed=$(git diff --name-only --no-renames "$BASE...HEAD") &&
+            ! grep -qvE '^(web|understanding|docs/evidence)/|^[^/]+\.md$|^deploy/.*\.md$' <<< "$changed"; then
+            backend=false
+          fi
+          echo "backend=$backend" | tee -a "$GITHUB_OUTPUT"
+
+  rust:
+    name: Rust tests and lint
+    needs: changed
+    if: needs.changed.outputs.backend == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: organizations_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-retries 30
+    env:
+      ORGANIZATIONS_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/organizations_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tests/check_bundled_docs.py
+      - run: python3 -m unittest deploy/test_install.py
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        timeout-minutes: 15
+      # Also after a lint error, so that it never hides whether the tests pass.
+      - run: cargo test --workspace --locked --no-fail-fast
+        if: success() || failure()
+        timeout-minutes: 15
+      # Without a database those tests pass and check nothing. Each one leaves its organizations behind, so look for them.
+      - name: Check that the database tests used the database
+        run: |
+          for prefix in bc pub log; do
+            count=$(psql "$ORGANIZATIONS_TEST_DATABASE_URL" -Atc "SELECT count(*) FROM organizations WHERE org_id LIKE '$prefix-%'")
+            echo "$prefix: $count organizations"
+            test "$count" -gt 0
+          done
+      - name: The backend tests must refuse a wrong image
+        if: success() || failure()
+        timeout-minutes: 5
+        run: |
+          docker pull -q postgres:18-alpine
+          ! bash deploy/pods/test.sh postgres:18-alpine
+
+  check:
+    needs: changed
+    if: github.event_name == 'pull_request' && needs.changed.outputs.backend == 'true'
+    permissions:
+      contents: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/check.yml@main
+
+  # The one check that main can require. It always ends: green when nothing of the backend changed, red when a job above
+  # failed or was stopped. GitHub alone would count a job as passed that was skipped because another one failed.
+  passed:
+    name: Backend checks
+    needs: [changed, rust, check]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'if .changed.outputs.backend == "false" then .changed.result == "success"
+            else all(.result == "success") end' <<< "$JOBS"
+
+  deploy:
+    needs: rust
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      id-token: write
+      statuses: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
+    secrets:
+      aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}

@@ -129,6 +129,8 @@ async function main() {
           "",
         );
         let data: unknown;
+        // These fixtures have no live updates.
+        if (path.endsWith("/events/tickets")) return route.abort();
         if (route.request().method() !== "GET")
           throw new Error("Visual fixture must never submit a mutation");
         if (path === "/me")
