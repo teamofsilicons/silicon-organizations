@@ -1,6 +1,6 @@
 name: Pod
 
-# The server as it will run in a pod: its tests, the image for ARM, and two copies of it side by side.
+# The server as it will run in a pod: its Rust tests, the image for ARM, and all backend tests against it.
 on:
   push:
     branches: [next/pods]
@@ -17,7 +17,7 @@ jobs:
   pod:
     name: Pod
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:18-alpine
@@ -45,12 +45,12 @@ jobs:
       - name: Build the image
         timeout-minutes: 15
         run: docker build -t organizations-pod .
-      - name: Try the image
+      - name: All backend tests against the image
+        timeout-minutes: 45
+        run: bash deploy/pods/test.sh organizations-pod
+      - name: The tests must refuse a wrong image
+        if: always()
         timeout-minutes: 5
-        run: bash deploy/pods/try-image.sh organizations-pod
-      - name: Every call of the API
-        timeout-minutes: 15
-        run: bash deploy/pods/test/run.sh organizations-pod
-      - name: Two copies
-        timeout-minutes: 15
-        run: bash deploy/pods/two-copies.sh organizations-pod
+        run: |
+          docker pull -q postgres:18-alpine
+          ! bash deploy/pods/test.sh postgres:18-alpine
