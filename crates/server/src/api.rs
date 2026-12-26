@@ -701,9 +701,9 @@ pub(super) async fn action_as(
     effects(&mut tx, &org, &out, &op.id).await?;
     let result = if org.member(&a.account.uuid).is_ok() {
         let mut result = org.visible(&a.account.uuid)?;
-        if let Some(extra) = out.response.as_object() {
-            for (k, v) in extra {
-                result[k] = v.clone();
+        for key in RECEIPT_FIELDS {
+            if let Some(value) = out.response.get(key) {
+                result[key] = value.clone();
             }
         }
         result
@@ -715,6 +715,20 @@ pub(super) async fn action_as(
     worker::drain_authority(&app, &op.id).await?;
     Ok(Json(result))
 }
+/// What an answer to an action holds besides the organization, the first time and when it is
+/// repeated. Anything else that Accounts sends stays here.
+const RECEIPT_FIELDS: [&str; 10] = [
+    "stk",
+    "account",
+    "invite",
+    "team",
+    "offer",
+    "vote",
+    "immediate",
+    "acceptance_url",
+    "request_id",
+    "expires_at",
+];
 /// A receipt proves the action happened, not that the actor still has its old privileges.
 async fn replay_action(
     app: &App,
@@ -756,18 +770,7 @@ async fn replay_action(
         }
     }
     let mut result = org.visible(actor)?;
-    for key in [
-        "stk",
-        "account",
-        "invite",
-        "team",
-        "offer",
-        "vote",
-        "immediate",
-        "acceptance_url",
-        "request_id",
-        "expires_at",
-    ] {
+    for key in RECEIPT_FIELDS {
         if let Some(value) = receipt.get(key) {
             if key == "acceptance_url" && !caps.admin {
                 let invite = receipt["invite"]
@@ -877,7 +880,7 @@ async fn create_silicon(
     org.version += 1;
     let mut out = Outcome {
         policies_changed: true,
-        response: result,
+        response: json!({"account":work,"stk":result["stk"]}),
         ..Default::default()
     };
     out.event(

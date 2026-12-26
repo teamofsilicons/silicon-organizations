@@ -1092,6 +1092,43 @@ async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn a_repeated_answer_is_the_same_and_holds_nothing_unknown() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let silicon = uuid::Uuid::new_v4().to_string();
+    let account = json!({"uuid":silicon,"id":"si:scout.test","kind":"silicon","display_name":"Scout","pfp_url":"","new":1});
+    let accounts = live_accounts().fallback(move |uri: axum::http::Uri| async move {
+        Json(if uri.path().ends_with("/accounts") {
+            json!({"account":account,"stk":"stk_of_a_test","slt":null,"new":1})
+        } else {
+            json!({})
+        })
+    });
+    let server = serve(db.clone(), accounts).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let id = format!("twice-{}", &owner[..8]);
+    let mut org = Organization::new(id.clone(), "Twice".into(), None, now());
+    org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
+    insert_org(&db, &org).await?;
+
+    let client = server.client.with_token(&format!("live:{owner}"));
+    let key = uuid::Uuid::new_v4().to_string();
+    let create = json!({"action":"silicon_create","handle":"scout","display_name":"Scout"});
+    let first = client.action(&id, &create, &key).await?;
+    assert_eq!(first["stk"], "stk_of_a_test");
+    assert_eq!(first["account"]["uuid"], silicon.as_str());
+    assert_eq!(first["account"].get("new"), None);
+    for unknown in ["slt", "new"] {
+        assert_eq!(first.get(unknown), None);
+    }
+    assert_eq!(client.action(&id, &create, &key).await?, first);
+    Ok(())
+}
+
+#[tokio::test]
 async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
         return Ok(());
