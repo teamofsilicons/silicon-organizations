@@ -1,0 +1,42 @@
+# Organizations as several identical copies
+
+Last updated: 2026-12-26
+
+## What this is
+
+How the Organizations backend runs as a small container, and how to run two of them side by side. [`pod.yaml`](../pod.yaml) says what it needs. Nothing here is live yet: today's server is installed with [`install.py`](../README.md).
+
+The image holds one program, `/server`, for ARM Linux:
+
+| Command | What it does |
+| --- | --- |
+| `/server migrate` | Brings the database up to date. Run it once, before the new version starts |
+| `/server serve` | Answers on port 8080. It never changes tables, and says so and stops when `migrate` has not run |
+
+## How it works
+
+1. Every record is in PostgreSQL, uploaded logos too. A copy keeps nothing on its disk, so the disk can be read-only.
+2. Any copy answers any request. A change is announced with PostgreSQL's `NOTIFY`, and every copy tells the live views it holds.
+3. Work on a timer happens once: waiting messages are locked one by one, and the rest is claimed in `service_state`. All copies together ask Accounts for events as often as one would.
+4. `/healthz` says that the program runs. `/readyz` says that its database answers. No other service can make it fail.
+5. On `SIGTERM`, `/readyz` says no, live views are sent to another copy, and no new background work starts. New requests are still taken for 5 seconds, running ones may finish, and after 23 seconds it ends in any case. A change that was cut off is finished when the caller sends it again with the same key.
+
+## Run two copies on your computer
+
+You need Docker.
+
+```sh
+docker build -t organizations-pod .
+bash deploy/pods/two-copies.sh
+```
+
+The settings are in [`.env.example`](../../.env.example) and [`pod.yaml`](../pod.yaml).
+
+## Things that surprise people
+
+- **Saved links stay as they are.** A logo is saved with the address from before the backend had its own (`<site>/api/orgs/logos/<id>`), and shown with today's. The version before this one deletes an upload whose link it does not know, so writing the new address into the table would lose pictures while both run. [`links.rs`](../../crates/server/src/links.rs) is the only place that translates.
+- **Accounts keeps its own copy of the logo link.** It is told the new address once for each organization, ten minutes after the first start, when older copies have stopped. An organization whose name or logo is changed by an older copy later than that keeps the old link in Accounts until its next change.
+- **Few database connections.** A copy uses at most `ORGANIZATIONS_DATABASE_CONNECTIONS`, 5 by default. One listens for changes, one is always free for short questions, and the others are for changes that wait for Accounts. More changes than that wait for their turn.
+- **128 open live views and 2 pictures at once are limits of one copy.** They protect its own memory, so ten copies allow ten times as many.
+- **Going back to the version before this one.** That version refuses to start on a database that has change 7 (`live_tickets`), because it does not know it. Remove that one line first: `DELETE FROM _sqlx_migrations WHERE version = 7`. The table itself can stay. Later versions do not have this problem.
+- **The data must move with its key.** Today PostgreSQL runs on the app's own server. Stop the old server before the last copy, and keep `ORGANIZATIONS_SESSION_KEY` the same: saved answers cannot be opened with another one.
