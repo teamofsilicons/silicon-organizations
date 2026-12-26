@@ -793,7 +793,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
                 assert_eq!(state["logo_url"], external);
             } else {
                 assert_eq!(older_version_finds(&state["logo_url"]), Some(&*picture));
-                assert_eq!(pictures(&db, &id).await?, [picture.clone()]);
+                assert_eq!(pictures(&db, &id).await?, std::slice::from_ref(&picture));
             }
             assert_eq!(state["members"][&owner]["pfp_url"], photo);
             assert_eq!(state["members"][&guest]["pfp_url"], elsewhere);
