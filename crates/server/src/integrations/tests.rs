@@ -1396,3 +1396,339 @@ async fn the_log_reads_newest_first_and_still_oldest_first() -> anyhow::Result<(
     );
     Ok(())
 }
+
+/// Two organizations with the same people and the same changes. In one of them there is also a vote.
+struct Twin {
+    url: String,
+    id: String,
+    /// What is different by chance in every organization, and one name for it in both.
+    names: Vec<(String, String)>,
+}
+impl Twin {
+    async fn call(&self, who: &str, path: &str, body: Option<Value>) -> anyhow::Result<String> {
+        let http = reqwest::Client::new();
+        let request = match body {
+            Some(body) => http
+                .post(format!("{}{path}", self.url))
+                .header("idempotency-key", uuid::Uuid::new_v4().to_string())
+                .json(&body),
+            None => http.get(format!("{}{path}", self.url)),
+        };
+        let answer = request.bearer_auth(who).send().await?;
+        let (status, text) = (answer.status(), answer.text().await?);
+        anyhow::ensure!(status == 200, "{path}: {status} {text}");
+        Ok(text)
+    }
+    async fn act(&mut self, who: &str, body: Value) -> anyhow::Result<Value> {
+        let name = body["name"].as_str().unwrap_or("vote").to_owned();
+        let path = format!("/v1/orgs/{}/actions", self.id);
+        let text = self.call(&format!("live:{who}"), &path, Some(body)).await?;
+        let answer: Value = serde_json::from_str(&text)?;
+        for made in ["team", "vote"] {
+            if let Some(id) = answer[made].as_str() {
+                self.names.push((id.into(), name.clone()));
+            }
+        }
+        Ok(answer)
+    }
+    fn name(&self, mut text: String) -> String {
+        for (id, name) in &self.names {
+            text = text.replace(id, name);
+        }
+        text
+    }
+    /// The same text for both, as long as there is nothing in it that only one of them has.
+    fn compare(&self, value: &mut Value, rows: &[i64]) {
+        let place = |id: i64| match rows.iter().position(|r| *r == id) {
+            Some(place) => json!(format!("row {place}")),
+            None if id == 0 => json!("start"),
+            None => json!(format!("{id} is not in the log")),
+        };
+        match value {
+            Value::Object(fields) => {
+                for (key, value) in fields.iter_mut() {
+                    match (key.as_str(), value.as_i64()) {
+                        ("id" | "next_cursor", Some(id)) => *value = place(id),
+                        (key, Some(_)) if key.ends_with("_at") => *value = json!("a time"),
+                        _ => self.compare(value, rows),
+                    }
+                }
+            }
+            Value::Array(values) => {
+                values.iter_mut().for_each(|v| self.compare(v, rows));
+                // Teams come in the order of their ids.
+                if values
+                    .iter()
+                    .all(|v| v["name"].is_string() || v.is_string())
+                {
+                    values.sort_by_key(|v| (v["name"].to_string(), v.to_string()));
+                }
+            }
+            Value::String(text) => *text = self.name(std::mem::take(text)),
+            _ => {}
+        }
+    }
+    async fn log(&self, who: &str, query: &str) -> anyhow::Result<Value> {
+        let path = format!("/v1/orgs/{}/logs?{query}", self.id);
+        Ok(serde_json::from_str(
+            &self.call(&format!("live:{who}"), &path, None).await?,
+        )?)
+    }
+    async fn kinds(&self, who: &str) -> anyhow::Result<Vec<String>> {
+        let log = self.log(who, "").await?;
+        let kinds = log["events"].as_array().unwrap().iter();
+        Ok(kinds.map(|e| e["kind"].as_str().unwrap().into()).collect())
+    }
+    /// All that this person can read, by every way there is.
+    async fn all(&self, who: &str, peer: &str) -> anyhow::Result<Vec<(String, Value)>> {
+        let log = self.log(who, "").await?;
+        let rows: Vec<i64> = log["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_i64().unwrap())
+            .collect();
+        let team = &self.names[1].0;
+        let mut seen = Vec::new();
+        for (what, token, path) in [
+            ("organization", "live", format!("/v1/orgs/{}", self.id)),
+            (
+                "for an app",
+                "briefcase",
+                format!("/v1/integrations/briefcase/orgs/{}", self.id),
+            ),
+        ] {
+            let text = self.call(&format!("{token}:{who}"), &path, None).await?;
+            let mut view = serde_json::from_str(&text)?;
+            self.compare(&mut view, &rows);
+            seen.push((what.into(), view));
+        }
+        let middle = rows[rows.len() / 2];
+        let last = rows[rows.len() - 1];
+        for order in ["", "&order=desc"] {
+            for page in ["", "&limit=1", "&limit=2"] {
+                for (what, filter) in [
+                    ("", String::new()),
+                    ("votes", "&kind=vote".into()),
+                    ("teams", "&kind=team".into()),
+                    ("an app", "&app=write".into()),
+                    ("since ever", "&from=0".into()),
+                    ("before ever", "&to=0".into()),
+                    ("own", format!("&member={who}")),
+                    ("of a peer", format!("&member={peer}")),
+                    ("of a team", format!("&team={team}")),
+                    (
+                        "from the middle",
+                        format!("&after={middle}&before={middle}"),
+                    ),
+                    ("from the end", format!("&after={last}&before={}", last + 1)),
+                ] {
+                    let query = format!("{order}{page}{filter}");
+                    let mut log = self.log(who, &query).await?;
+                    self.compare(&mut log, &rows);
+                    seen.push((format!("log {order}{page} {what}"), log));
+                    let path = format!("/v1/orgs/{}/logs?format=csv{query}", self.id);
+                    let csv = self.call(&format!("live:{who}"), &path, None).await?;
+                    // The number and the time of a row are the first two columns.
+                    let lines: Vec<_> = csv
+                        .lines()
+                        .map(|l| self.name(l.splitn(3, ',').last().unwrap().into()))
+                        .collect();
+                    seen.push((format!("csv {order}{page} {what}"), json!(lines)));
+                }
+            }
+        }
+        Ok(seen)
+    }
+}
+
+/// The rule for ownership votes in docs/model.md, for every way to read an organization.
+#[tokio::test]
+async fn an_open_vote_is_read_by_the_other_owners_only() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let accounts = live_accounts().route("/v1/userinfo", get(|headers: HeaderMap| async move {
+        let token = bearer(&headers).unwrap_or_default();
+        let (app, uuid) = token.split_once(':').unwrap_or(("wrong", ""));
+        Json(json!({"uuid":uuid,"sub":uuid,"kind":"carbon","id":"c:test.example","membership_id":format!("{app}:{uuid}")}))
+    })).route(
+        "/v1/internal/organizations/{org}/accounts/{uuid}/policy",
+        axum::routing::put(|| async { Json(json!({})) }),
+    );
+    let server = serve(db.clone(), accounts).await?;
+    let people: Vec<String> = (0..5).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let [ann, ben, cas, target, lead] = &people[..] else {
+        unreachable!()
+    };
+    let mut twins = Vec::new();
+    for _ in 0..2 {
+        let id = format!("twin-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let mut org = Organization::new(id.clone(), "Twin".into(), None, now());
+        for person in &people {
+            org.members.insert(person.clone(), serde_json::from_value(json!({"uuid":person,"id":"c:test.example","kind":"carbon","display_name":"Test","pfp_url":"","org_id":id,"owner":person!=lead,"joined_at":now()}))?);
+        }
+        insert_org(&db, &org).await?;
+        let mut twin = Twin {
+            url: server.url.clone(),
+            names: vec![(id.clone(), "the organization".into())],
+            id,
+        };
+        let team = twin
+            .act(ann, json!({"action":"team_create","name":"Design"}))
+            .await?["team"]
+            .clone();
+        for person in [lead, target] {
+            twin.act(
+                ann,
+                json!({"action":"team_member_add","team":team,"member":person}),
+            )
+            .await?;
+        }
+        twin.act(
+            ann,
+            json!({"action":"team_admin_set","team":team,"member":lead,"admin":true}),
+        )
+        .await?;
+        twins.push(twin);
+    }
+    // What decides whether a live view is told to read again.
+    let digest = async |twin: &Twin, who: &str| -> anyhow::Result<Vec<u8>> {
+        let wrong = |e: ApiError| anyhow::anyhow!("{:?}", e.0);
+        let account =
+            json!({"uuid":who,"id":"c:test.example","kind":"carbon","display_name":"Test"});
+        let actor = Actor {
+            account: parse_account(&account).map_err(wrong)?,
+            token: format!("live:{who}"),
+        };
+        live::snapshot(&server.app, &twin.id, &actor)
+            .await
+            .map_err(wrong)
+    };
+    let mut round = 0;
+    let mut same = async |twins: &mut [Twin], when: &str| -> anyhow::Result<()> {
+        // First as it is, then after a change by the target, who also reads the answer to it.
+        for change in [false, true] {
+            if change {
+                round += 1;
+                let mut answers = Vec::new();
+                for twin in twins.iter_mut() {
+                    let mut answer = twin
+                        .act(
+                            target,
+                            json!({"action":"team_create","name":format!("Team {round}")}),
+                        )
+                        .await?;
+                    twin.compare(&mut answer, &[]);
+                    answers.push(answer);
+                }
+                assert_eq!(answers[0], answers[1], "answer to the target {when}");
+            }
+            let (with, without) = (
+                twins[0].all(target, ann).await?,
+                twins[1].all(target, ann).await?,
+            );
+            for (a, b) in with.iter().zip(&without) {
+                assert_eq!(a, b, "{when}, changed: {change}");
+            }
+            assert_eq!(with.len(), without.len());
+        }
+        Ok(())
+    };
+    same(&mut twins, "before the vote").await?;
+
+    let quiet = digest(&twins[0], target).await?;
+    let others = digest(&twins[0], ben).await?;
+    let vote = twins[0]
+        .act(ann, json!({"action":"vote_start","member":target}))
+        .await?["vote"]
+        .clone();
+    assert_eq!(
+        digest(&twins[0], target).await?,
+        quiet,
+        "live view of the target"
+    );
+    assert_ne!(
+        digest(&twins[0], ben).await?,
+        others,
+        "live view of another owner"
+    );
+    same(&mut twins, "after the start").await?;
+
+    let quiet = digest(&twins[0], target).await?;
+    twins[0]
+        .act(ben, json!({"action":"vote_cast","vote":vote,"yes":true}))
+        .await?;
+    assert_eq!(
+        digest(&twins[0], target).await?,
+        quiet,
+        "live view of the target"
+    );
+    same(&mut twins, "after a cast").await?;
+    // The other owners and the admin of the target's team still see it.
+    for who in [ann, ben, cas, lead] {
+        let kinds = twins[0].kinds(who).await?;
+        for kind in ["vote.started", "vote.cast"] {
+            assert!(
+                kinds.iter().any(|k| k == kind),
+                "{kind} for {who}: {kinds:?}"
+            );
+        }
+    }
+    let votes = async |who: &str| -> anyhow::Result<Value> {
+        let path = format!("/v1/orgs/{}", twins[0].id);
+        let view: Value =
+            serde_json::from_str(&twins[0].call(&format!("live:{who}"), &path, None).await?)?;
+        Ok(view["votes"].clone())
+    };
+    assert_eq!(votes(ben).await?[0]["id"], vote);
+    assert_eq!(votes(target).await?, json!([]));
+
+    // Once it has ended, the target sees all of it, and the version counts again.
+    let quiet = digest(&twins[0], target).await?;
+    twins[0]
+        .act(cas, json!({"action":"vote_cast","vote":vote,"yes":false}))
+        .await?;
+    assert_ne!(digest(&twins[0], target).await?, quiet);
+    let kinds = twins[0].kinds(target).await?;
+    let about: Vec<_> = kinds.iter().filter(|k| k.starts_with("vote.")).collect();
+    assert_eq!(
+        about,
+        ["vote.started", "vote.cast", "vote.cast", "vote.failed"]
+    );
+    let newest = twins[0].log(target, "order=desc&limit=1").await?;
+    assert_eq!(
+        (&newest["events"][0]["kind"], &newest["has_more"]),
+        (&json!("vote.failed"), &json!(true))
+    );
+    let versions = [
+        saved(&db, &twins[0].id).await?,
+        saved(&db, &twins[1].id).await?,
+    ]
+    .map(|s| s["version"].as_i64().unwrap());
+    assert_eq!(versions[0], versions[1] + 1);
+
+    // An entry about a vote that the organization does not know yet waits until it is known.
+    let before = twins[0].kinds(target).await?;
+    for (i, data) in [json!({"vote":"not known"}), json!({"vote":""}), json!({})]
+        .iter()
+        .enumerate()
+    {
+        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,data,hidden_from) VALUES($1,$2,$3,'vote.started',$4,$5,$6,$5)")
+            .bind(&twins[0].id)
+            .bind(format!("{}:unknown:{i}", twins[0].id))
+            .bind(now())
+            .bind(ann)
+            .bind(target)
+            .bind(data)
+            .execute(&db)
+            .await?;
+    }
+    assert_eq!(twins[0].kinds(target).await?, before);
+    assert_eq!(twins[0].kinds(ben).await?.len(), before.len() + 3);
+    let newest = twins[0].log(target, "order=desc&limit=1").await?;
+    assert_eq!(newest["events"][0]["kind"], "vote.failed");
+    Ok(())
+}

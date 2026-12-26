@@ -787,8 +787,22 @@ fn apply_action_inner(
         }
     }
     reconcile_votes(org, now, &mut out)?;
-    org.version += 1;
+    if !only_hidden(org, &out) {
+        org.version += 1;
+    }
     Ok(out)
+}
+/// Whether all that happened belongs to votes that are still open. The version counts the changes that
+/// every owner can see, so it counts a vote when it ends.
+fn only_hidden(org: &Organization, out: &Outcome) -> bool {
+    let hidden = |e: &Event| {
+        e.hidden_from.is_some()
+            && e.data["vote"]
+                .as_str()
+                .and_then(|id| org.votes.get(id))
+                .is_some_and(|v| v.status == "open")
+    };
+    !out.policies_changed && !out.events.is_empty() && out.events.iter().all(hidden)
 }
 pub fn ensure_handle_free(org: &Organization, h: &str) -> Result<()> {
     if org.members.values().any(|m| {

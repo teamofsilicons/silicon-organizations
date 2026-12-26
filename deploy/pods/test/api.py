@@ -1188,7 +1188,27 @@ def privacy():
 
     # An open vote about an owner. This owner must not learn of it.
     app = app_session(target, "briefcase")
+    lib.settled(db)
     before = {"org": org.view(target), "logs": org.logs(target)}
+    middle = before["logs"][len(before["logs"]) // 2]["id"]
+    queries = [q + f for q in ("", "order=desc", "limit=1", "order=desc&limit=1", f"after={middle}", f"order=desc&before={middle}", "limit=2", "format=csv")
+               for f in ("", "&kind=vote", "&kind=org", f"&member={target.uuid}", "&from=0")]
+
+    def reads(who, inside, copy):
+        """All that somebody reads of this organization: its data, here and in another app, and each page of the log."""
+        pages = {q: good(call("GET", f"/v1/orgs/{org.id}/logs?{q}", who, copy=copy)).raw for q in queries}
+        return {**pages, "org": org.view(who, copy=copy), "app": good(call("GET", f"/v1/integrations/briefcase/orgs/{org.id}", inside, copy=copy)).json}
+
+    def same(name):
+        entries = before["logs"]
+        for copy in range(len(COPIES)):
+            now = reads(target, app, copy)
+            new = [e for e in org.logs(target, copy=copy) if e not in entries]
+            check(f"open vote, copy {copy + 1}: the target reads the same as before, {name}", now == usual,
+                  f"new in the log: {[(e['kind'], e['occurred_at']) for e in new]}, different: {[k for k in usual if now[k] != usual[k]]}")
+    usual = reads(target, app, 0)
+    time.sleep(6)
+    same("while there is no vote yet")
     streams = [Live(org.id, target, copy=c) for c in range(len(COPIES))]
     witness = Live(org.id, b, copy=0)
     check("live views are open", all(s.wait("ready") for s in [*streams, witness]))
@@ -1197,6 +1217,9 @@ def privacy():
     last, started = near("delivered")["last"], time.time()
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=True)["vote"]
     check("the voters get a hint", witness.wait("refresh", 10, started))
+    same("after its start")
+    newest = good(call("GET", f"/v1/orgs/{org.id}/logs?order=desc&limit=1", b))
+    check("open vote: the other owners read it in the log", ids(newest["events"], "kind") == ["vote.started"] and vote in str(org.view(b)["votes"]), newest)
     for copy in range(len(COPIES)):
         now = org.view(target, copy=copy)
         check(f"open vote, copy {copy + 1}: not in the organization", vote not in str(now) and now["votes"] == before["org"]["votes"])
@@ -1213,6 +1236,7 @@ def privacy():
         check(f"open vote: {title} answers the target as if there were none", real.status == 404 and real.json == made_up.json, (real, made_up))
     org.do(b, "vote_cast", vote=vote, yes=True)
     check("open vote: a cast vote is not in the target's log", vote not in str(org.logs(target)))
+    same("after a cast vote")
     time.sleep(max(0, started + 23 - time.time()))
     check("open vote: no hint reaches the target's live views, also not after 20 seconds", not any(s.names(started) for s in streams), [s.names(started) for s in streams])
     told = [d for d in near("delivered", after=last)["items"] if d.get("to_uuid") == target.uuid or any(e in d.get("to", []) for e in target.account["emails"] + target.personal.account["emails"])]
@@ -1224,6 +1248,16 @@ def privacy():
     check("when it passed, the removed owner is out", org.member(target) is None and all(s.wait("closed", 22) for s in streams))
     for stream in [*streams, witness]:
         stream.close()
+
+    # Once a vote has ended, its target reads all of it.
+    org, (a, b, c, target) = four_owners("sorrel")
+    version = org.view(target)["org"]["version"]
+    vote = org.do(a, "vote_start", member=target.uuid)["vote"]
+    org.do(b, "vote_cast", vote=vote, yes=False)
+    entries = [e["kind"] for e in org.logs(target) if e["data"].get("vote") == vote]
+    check("an ended vote is in the target's log, with its start, its votes and its end", entries == ["vote.started", "vote.cast", "vote.failed"], entries)
+    now = org.view(target)
+    check("and in the organization, whose version counts it", [v["id"] for v in now["votes"]] == [vote] and now["org"]["version"] > version, now["org"])
 
 
 # ---- Messages that are waiting --------------------------------------------------------------------------------------------

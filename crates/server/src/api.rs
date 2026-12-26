@@ -1,4 +1,5 @@
 use super::*;
+use crate::live::log_of_member;
 use std::collections::BTreeSet;
 pub fn routes() -> Router<App> {
     Router::new()
@@ -1206,12 +1207,23 @@ async fn logs(
         || ["member", "team", "app", "kind", "from", "to"]
             .iter()
             .any(|k| q.contains_key(*k));
+    let ended_votes = org.ended_votes(&a.account.uuid);
     let rows = sqlx::query(if newest_first {
-        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3"
+        concat!(
+            "SELECT id,occurred_at,kind,actor,member,team,app,data ",
+            log_of_member!(),
+            " AND id<$4 ORDER BY id DESC LIMIT $5"
+        )
     } else {
-        "SELECT id,occurred_at,kind,actor,member,team,app,data,hidden_from FROM audit_events WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3"
+        concat!(
+            "SELECT id,occurred_at,kind,actor,member,team,app,data ",
+            log_of_member!(),
+            " AND id>$4 ORDER BY id LIMIT $5"
+        )
     })
     .bind(&org_id)
+    .bind(&a.account.uuid)
+    .bind(&ended_votes)
     .bind(from)
     .bind(if exporting {
         i64::MAX
@@ -1226,16 +1238,7 @@ async fn logs(
     let mut cursor = from;
     for r in rows {
         cursor = r.get("id");
-        let hidden: Option<String> = r.get("hidden_from");
         let data: Value = r.get("data");
-        if hidden.as_deref() == Some(&a.account.uuid)
-            && data["vote"]
-                .as_str()
-                .and_then(|id| org.votes.get(id))
-                .is_some_and(|v| v.status == "open")
-        {
-            continue;
-        }
         let member: Option<String> = r.get("member");
         let team: Option<String> = r.get("team");
         let actor_id: String = r.get("actor");
@@ -1313,11 +1316,13 @@ async fn logs(
             .into_response())
     } else {
         let has_more: bool = sqlx::query_scalar(if newest_first {
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id<$2)"
+            concat!("SELECT EXISTS(SELECT 1 ", log_of_member!(), " AND id<$4)")
         } else {
-            "SELECT EXISTS(SELECT 1 FROM audit_events WHERE org_id=$1 AND id>$2)"
+            concat!("SELECT EXISTS(SELECT 1 ", log_of_member!(), " AND id>$4)")
         })
         .bind(&org_id)
+        .bind(&a.account.uuid)
+        .bind(&ended_votes)
         .bind(cursor)
         .fetch_one(&app.db)
         .await?;

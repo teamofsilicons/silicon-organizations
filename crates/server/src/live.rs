@@ -209,6 +209,15 @@ async fn events(
     Ok(response)
 }
 
+/// The log as one member reads it: $1 is the organization, $2 the member, $3 the votes about them that
+/// have ended, `Organization::ended_votes`. Pages, their cursors and live views all start with this.
+macro_rules! log_of_member {
+    () => {
+        "FROM audit_events WHERE org_id=$1 AND (hidden_from IS DISTINCT FROM $2 OR data->>'vote'=ANY($3))"
+    };
+}
+pub(crate) use log_of_member;
+
 /// Use the exact view authority, excluding the global version: changing a
 /// hidden vote must not even produce a timing hint for its target.
 fn visible_state(org: &Organization, account: &str) -> ApiResult<Value> {
@@ -217,7 +226,7 @@ fn visible_state(org: &Organization, account: &str) -> ApiResult<Value> {
     Ok(view)
 }
 
-async fn snapshot(app: &App, org_id: &str, actor: &Actor) -> ApiResult<Vec<u8>> {
+pub(crate) async fn snapshot(app: &App, org_id: &str, actor: &Actor) -> ApiResult<Vec<u8>> {
     let account = verified_account(app, &actor.token).await?;
     if account.uuid != actor.account.uuid {
         return Err(DomainError::forbidden("The active account changed. Reopen this view.").into());
@@ -231,16 +240,19 @@ async fn snapshot(app: &App, org_id: &str, actor: &Actor) -> ApiResult<Vec<u8>> 
         .filter_map(|id| org.teams.get(id))
         .flat_map(|t| t.members.iter().cloned())
         .collect();
-    let hidden_votes: Vec<String> = org
-        .votes
-        .values()
-        .filter(|v| v.target == account.uuid && v.status == "open")
-        .map(|v| v.id.clone())
-        .collect();
     // Mirrors the unfiltered logs endpoint, including team scope and private votes.
-    let cursor: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id),0) FROM audit_events WHERE org_id=$1 AND ($3 OR member=ANY($4) OR actor=ANY($4)) AND (hidden_from IS DISTINCT FROM $2 OR COALESCE(data->>'vote','') <> ALL($5))")
-        .bind(org_id).bind(&account.uuid).bind(caps.admin).bind(&scoped).bind(&hidden_votes)
-        .fetch_one(&app.db).await?;
+    let cursor: i64 = sqlx::query_scalar(concat!(
+        "SELECT COALESCE(MAX(id),0) ",
+        log_of_member!(),
+        " AND ($4 OR member=ANY($5) OR actor=ANY($5))"
+    ))
+    .bind(org_id)
+    .bind(&account.uuid)
+    .bind(org.ended_votes(&account.uuid))
+    .bind(caps.admin)
+    .bind(&scoped)
+    .fetch_one(&app.db)
+    .await?;
     Ok(Sha256::digest(serde_json::to_vec(&json!([view, cursor])).map_err(internal)?).to_vec())
 }
 
