@@ -1,5 +1,6 @@
 #!/bin/bash
-# Tries the image `organizations-pod` alone: `serve` refuses an empty database, `migrate` fills it (twice is
+# Tries the image `organizations-pod` alone, without internet: `serve` refuses a missing or a live address
+# and an empty database, `migrate` fills it (twice is
 # fine), one copy gets ready with a read-only disk, and it stops within 25 seconds of the signal.
 #
 #   docker build -t organizations-pod . && bash deploy/pods/try-image.sh
@@ -11,16 +12,26 @@ clean() { docker rm -f $P-pg $P-1 >/dev/null 2>&1 || true; docker network rm $P 
 clean; trap clean EXIT
 fail() { echo "FAILED: $*"; docker logs $P-1 2>&1 | tail -20 || true; exit 1; }
 docker image inspect organizations-pod --format 'image {{.Os}}/{{.Architecture}}, {{.Size}} bytes, user {{.Config.User}}'
-docker network create $P >/dev/null
+docker network create --internal $P >/dev/null   # no way out to the internet
 docker run -d --name $P-pg --network $P -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=organizations postgres:17-alpine >/dev/null
 for _ in $(seq 120); do docker exec $P-pg pg_isready -h 127.0.0.1 -q && break; sleep 0.5; done
-# Made up here, and good for nothing else.
+# Made up here, and good for nothing else. Nobody answers at these addresses.
+addresses=(-e ORGANIZATIONS_ENVIRONMENT=try)
+for name in ORGANIZATIONS ORGANIZATIONS_BACKEND ACCOUNTS ACCOUNTS_BACKEND TING_BACKEND CONTACTS_BACKEND APPS_BACKEND; do
+  addresses+=(-e "SILICON_${name}_URL=http://$(echo "$name" | tr 'A-Z_' 'a-z-').localhost:9")
+done
 copy=(--read-only --memory 256m --network $P
   -e "ORGANIZATIONS_DATABASE_URL=postgres://postgres@$P-pg/organizations"
   -e ORGANIZATIONS_APP_SECRET=made-up-for-this-test
   -e ORGANIZATIONS_SESSION_KEY=made-up-for-this-test-0123456789abcdef)
+without=("${copy[@]}")
+copy+=("${addresses[@]}")
 get() { docker exec $P-pg wget -qO- "http://$P-1:8080$1"; }
 
+said=$(docker run --rm "${without[@]}" organizations-pod serve 2>&1) && fail "serve started without addresses"
+grep -q SILICON_ACCOUNTS_BACKEND_URL <<<"$said" || fail "serve did not name the missing address: $said"
+said=$(docker run --rm "${copy[@]}" -e SILICON_TING_BACKEND_URL=https://backend.ting.teamofsilicons.com organizations-pod serve 2>&1) && fail "serve started with a live address"
+grep -q SILICON_TING_BACKEND_URL <<<"$said" || fail "serve did not name the live address: $said"
 if docker run --rm "${copy[@]}" organizations-pod serve; then fail "serve started on an empty database"; fi
 for _ in 1 2; do docker run --rm "${copy[@]}" organizations-pod migrate || fail "migrate"; done
 docker run -d --name $P-1 "${copy[@]}" organizations-pod serve >/dev/null

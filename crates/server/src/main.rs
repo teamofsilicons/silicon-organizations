@@ -523,6 +523,10 @@ async fn accounts_pages(app: &App) -> anyhow::Result<&String> {
         .get_or_try_init(|| async {
             let found = app.accounts.oidc_discovery().await?;
             let page = reqwest::Url::parse(&found.authorization_endpoint)?;
+            // Accounts itself may be a copy that still names the live page.
+            if is_practice(&app.config.environment) && endpoints::is_live(page.as_str()) {
+                anyhow::bail!("Accounts names the live sign-in page. Set SILICON_ACCOUNTS_URL.");
+            }
             endpoints::address(&page.origin().ascii_serialization())
                 .map_err(|e| anyhow::anyhow!(e.message))
         })
@@ -592,6 +596,79 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
+/// Only `production` uses our live services by itself, and a developer's own computer as before.
+/// Any other copy, such as one that practises with copied data, could send real people messages. It
+/// must be told every address, and may not be told a live one.
+fn is_practice(environment: &str) -> bool {
+    !matches!(environment, "production" | "development")
+}
+fn check_practice(
+    environment: &str,
+    setting: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<()> {
+    if !is_practice(environment) {
+        return Ok(());
+    }
+    for (endpoint, needed) in [
+        (&endpoints::ACCOUNTS_BACKEND, true),
+        (&endpoints::TING_BACKEND, true),
+        (&endpoints::CONTACTS_BACKEND, true),
+        (&endpoints::APPS_BACKEND, true),
+        (&endpoints::ORGANIZATIONS_BACKEND, true),
+        // Without it, Accounts is asked.
+        (&endpoints::ACCOUNTS, false),
+    ] {
+        let name = endpoint.env;
+        match setting(name).filter(|value| !value.trim().is_empty()) {
+            None if needed => anyhow::bail!(
+                "{name} is missing. With ORGANIZATIONS_ENVIRONMENT “{environment}” every address must be set, so that nothing reaches a live service."
+            ),
+            Some(value) if endpoints::is_live(&value) => anyhow::bail!(
+                "{name} is the address of a live service. Only ORGANIZATIONS_ENVIRONMENT “production” may use it, not “{environment}”."
+            ),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn only_production_reaches_live_services_without_being_told() {
+    let own = |name: &str| Some(format!("http://{}.localhost:8080", name.to_lowercase()));
+    let check = |environment: &str, changed: &str, value: Option<&str>| {
+        check_practice(environment, |name| {
+            if name == changed {
+                value.map(str::to_owned)
+            } else {
+                own(name)
+            }
+        })
+        .map_err(|e| e.to_string())
+    };
+    let needed = [
+        "SILICON_ACCOUNTS_BACKEND_URL",
+        "SILICON_TING_BACKEND_URL",
+        "SILICON_CONTACTS_BACKEND_URL",
+        "SILICON_APPS_BACKEND_URL",
+        "SILICON_ORGANIZATIONS_BACKEND_URL",
+    ];
+    // A misspelled or empty name is not production either.
+    for environment in ["practice", "test", "Production", ""] {
+        for name in needed {
+            for value in [None, Some(" "), Some("https://ting.teamofsilicons.com")] {
+                let refused = check(environment, name, value).unwrap_err();
+                assert!(refused.contains(name), "{refused}");
+            }
+        }
+        let page = "SILICON_ACCOUNTS_URL";
+        assert!(check(environment, page, None).is_ok());
+        assert!(check(environment, page, Some(endpoints::ACCOUNTS.default)).is_err());
+    }
+    for environment in ["production", "development"] {
+        assert!(check_practice(environment, |_| None).is_ok());
+    }
+}
+
 async fn database(connections: u32) -> anyhow::Result<PgPool> {
     let url = env(
         "ORGANIZATIONS_DATABASE_URL",
@@ -645,6 +722,7 @@ const STOP_WITHIN: Duration = Duration::from_secs(23);
 
 async fn serve() -> anyhow::Result<()> {
     let environment = env("ORGANIZATIONS_ENVIRONMENT", "development");
+    check_practice(&environment, |name| std::env::var(name).ok())?;
     let secret = env("ORGANIZATIONS_SESSION_KEY", "");
     if secret.len() < 32 {
         return Err(anyhow::anyhow!(

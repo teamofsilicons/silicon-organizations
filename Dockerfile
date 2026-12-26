@@ -5,6 +5,7 @@ RUN cargo build --release --locked -p silicon-organizations-server --bin organiz
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /out/server /server
-ENV ORGANIZATIONS_BIND=0.0.0.0:8080 ORGANIZATIONS_ENVIRONMENT=production
+# Not production: only a deploy that says so may reach live services.
+ENV ORGANIZATIONS_BIND=0.0.0.0:8080 ORGANIZATIONS_ENVIRONMENT=practice
 EXPOSE 8080
 ENTRYPOINT ["/server"]

@@ -58,9 +58,9 @@ Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoint
 | `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_CONTACTS_BACKEND_URL`, `SILICON_APPS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` | The services it calls |
 | `SILICON_ACCOUNTS_URL` | Where people sign in. Without it, a company's own Accounts backend is asked |
 | `ORGANIZATIONS_TING_APP_ID` | Ting's app name at Accounts, normally `ting` |
-| `ORGANIZATIONS_ENVIRONMENT` | `production` demands HTTPS and live delivery |
 | `ORGANIZATIONS_DELIVERY` | `live`, or `local` to send no mail or notifications |
 | `ORGANIZATIONS_LOG` | How much to log. JSON lines, plain text in `development` |
+| `ORGANIZATIONS_ENVIRONMENT` | `production` (demands HTTPS and live delivery), `development` (the default), or another name for a copy that must never reach our live services: it does not start when an address is missing or live |
 | `TOKIO_WORKER_THREADS` | Threads that run requests, 2 by default |
 
 ## Where data is kept

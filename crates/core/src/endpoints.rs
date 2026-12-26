@@ -57,6 +57,27 @@ impl Endpoint {
     }
 }
 
+/// Whether an address belongs to one of our live services, by its backend or its page. Before the
+/// backends had their own names they answered on the page's, and some still do.
+pub fn is_live(value: &str) -> bool {
+    let host = |value: &str| {
+        let url = url::Url::parse(value.trim()).ok()?;
+        let host = url.host_str()?.trim_end_matches('.').to_owned();
+        Some(host.strip_prefix("backend.").unwrap_or(&host).to_owned())
+    };
+    let asked = host(value);
+    asked.is_some()
+        && [
+            &ORGANIZATIONS_BACKEND,
+            &ACCOUNTS_BACKEND,
+            &APPS_BACKEND,
+            &CONTACTS_BACKEND,
+            &TING_BACKEND,
+        ]
+        .iter()
+        .any(|service| host(service.default) == asked)
+}
+
 /// Checks a service address and drops its trailing slash. Sign-ins and app secrets travel to these
 /// addresses, so plain HTTP is accepted only on this machine.
 pub fn address(value: &str) -> Result<String> {
@@ -124,6 +145,26 @@ mod tests {
             "https://backend.example#a",
         ] {
             assert!(address(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn live_services_are_known_by_either_name() {
+        for live in [
+            TING_BACKEND.default,
+            ACCOUNTS.default,
+            "https://ting.teamofsilicons.com/",
+            " https://BACKEND.Contacts.teamofsilicons.com.:443/v1 ",
+        ] {
+            assert!(is_live(live), "{live}");
+        }
+        for other in [
+            "",
+            "http://ting.localhost:8080",
+            "https://backend.ting.practice.example",
+            "https://ting.teamofsilicons.com.example",
+        ] {
+            assert!(!is_live(other), "{other}");
         }
     }
 

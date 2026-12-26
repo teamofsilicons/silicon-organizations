@@ -10,7 +10,7 @@ needs:
   valkey: false
   other: []
 env:
-  ORGANIZATIONS_ENVIRONMENT: production demands HTTPS addresses and live delivery (set in the image)
+  ORGANIZATIONS_ENVIRONMENT: production for the live server. Any other name, such as practice, refuses to start with a missing or a live address
   ORGANIZATIONS_BIND: Where the server listens, 0.0.0.0:8080 (set in the image)
   ORGANIZATIONS_DATABASE_CONNECTIONS: Database connections per copy, 5 by default, at least 3
   ORGANIZATIONS_DELIVERY: live sends mail and notifications, local only records them
@@ -25,21 +25,14 @@ env:
   SILICON_APPS_BACKEND_URL: Where Apps answers
   SILICON_TING_BACKEND_URL: Where Ting answers
 secrets: [ORGANIZATIONS_DATABASE_URL, ORGANIZATIONS_APP_SECRET, ORGANIZATIONS_SESSION_KEY]
-optional:                  # each has a default for production
-  - ORGANIZATIONS_ENVIRONMENT
+optional:                  # the addresses are not here: a copy without them must not start
   - ORGANIZATIONS_BIND
   - ORGANIZATIONS_DATABASE_CONNECTIONS
   - ORGANIZATIONS_DELIVERY
   - ORGANIZATIONS_TING_APP_ID
   - ORGANIZATIONS_LOG
   - TOKIO_WORKER_THREADS
-  - SILICON_ORGANIZATIONS_BACKEND_URL
-  - SILICON_ORGANIZATIONS_URL
-  - SILICON_ACCOUNTS_BACKEND_URL
   - SILICON_ACCOUNTS_URL
-  - SILICON_CONTACTS_BACKEND_URL
-  - SILICON_APPS_BACKEND_URL
-  - SILICON_TING_BACKEND_URL
 calls: [accounts, contacts, apps, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
 scale: { min: 2, max: 6, cpu_percent: 70 }   # always two: most other backends ask this one
