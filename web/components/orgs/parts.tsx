@@ -397,7 +397,7 @@ export function AppsPicker({
               disabled={disabled}
               onClick={() => add(exactId)}
             >
-              Add exact ID: {exactId}
+              {`Add exact ID: ${exactId}`}
             </Button>
           ) : null}
           <Problem error={results.error} />
