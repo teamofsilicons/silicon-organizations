@@ -82,7 +82,7 @@ async fn auth(
                 .exchange_code_with_key(
                     secret,
                     field(&body, "redirect_uri")?,
-                    body["code_verifier"].as_str(),
+                    optional_text(&body, "code_verifier")?,
                     &op.id,
                 )
                 .await?
@@ -247,7 +247,7 @@ async fn create(
     let h = handle(field(&body, "handle")?)?;
     // Validate external URLs before reserving a permanent organization ID.
     if body.get("logo_id").is_none() {
-        logo_url(body["logo_url"].as_str())?;
+        logo_url(optional_text(&body, "logo_url")?)?;
     }
     let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
@@ -732,12 +732,8 @@ async fn replay_action(
     let caps = org.capabilities(actor);
     if receipt.get("stk").is_some_and(|v| !v.is_null()) {
         let allowed = if input["action"] == "silicon_create" {
-            let teams: BTreeSet<String> =
-                serde_json::from_value(input.get("teams").cloned().unwrap_or(json!([])))
-                    .map_err(internal)?;
-            let admins: BTreeSet<String> =
-                serde_json::from_value(input.get("team_admins").cloned().unwrap_or(json!([])))
-                    .map_err(internal)?;
+            let teams = id_list(input, "teams")?;
+            let admins = id_list(input, "team_admins")?;
             validate_new_member(
                 &org,
                 actor,
@@ -826,21 +822,18 @@ async fn create_silicon(
     body: &Value,
     op: &str,
 ) -> ApiResult<Outcome> {
-    let teams: BTreeSet<String> =
-        serde_json::from_value(body.get("teams").cloned().unwrap_or(json!([])))
-            .map_err(internal)?;
-    let team_admins: BTreeSet<String> =
-        serde_json::from_value(body.get("team_admins").cloned().unwrap_or(json!([])))
-            .map_err(internal)?;
-    let admin = body["admin"].as_bool().unwrap_or(false);
-    let manage = body["manage_admins"].as_bool().unwrap_or(false);
+    let teams = id_list(body, "teams")?;
+    let team_admins = id_list(body, "team_admins")?;
+    let admin = optional_switch(body, "admin")?.unwrap_or(false);
+    let manage = optional_switch(body, "manage_admins")?.unwrap_or(false);
     validate_new_member(org, &a.account.uuid, &teams, &team_admins, admin, manage)?;
     let h = handle(field(body, "handle")?)?;
     ensure_handle_free(org, &h)?;
-    let settings: Access =
-        serde_json::from_value(body.get("settings").cloned().unwrap_or(json!({})))
-            .map_err(internal)?;
-    settings.validate()?;
+    let settings = body
+        .get("settings")
+        .map(app_settings)
+        .transpose()?
+        .unwrap_or_default();
     if !org.capabilities(&a.account.uuid).admin
         && (!settings.extra_apps.is_empty() || !settings.excluded_apps.is_empty())
     {
@@ -965,7 +958,7 @@ async fn answer_invite(
     } else {
         None
     };
-    let proof = body["invitation_proof"].as_str();
+    let proof = optional_text(&body, "invitation_proof")?;
     if a.is_none() && proof.is_none() {
         return Err(DomainError::new(
             401,
@@ -1355,7 +1348,8 @@ async fn report(
 ) -> ApiResult<Json<Value>> {
     let a = actor(&app, &headers).await?;
     let message = field(&body, "message")?;
-    if message.len() > 20000 || body["pr"].as_str().is_some_and(|pr| pr.len() > 2048) {
+    let pr = optional_text(&body, "pr")?;
+    if message.len() > 20000 || pr.is_some_and(|pr| pr.len() > 2048) {
         return Err(DomainError::invalid(
             "A report must be at most 20,000 characters and its PR link at most 2,048.",
         )
@@ -1375,7 +1369,7 @@ async fn report(
         "shubhastro2@gmail.com",
         "bugs@teamofsilicons.com",
     ] {
-        enqueue(&mut tx,None,"report",&format!("{}:{recipient}",op.id),json!({"to_email":recipient,"subject":"Silicon Organizations bug report","text_body":format!("From {} ({})\n\n{}\n\nPR: {}",a.account.id,a.account.uuid,message,body["pr"].as_str().unwrap_or("not supplied")),"kind":"bug_report"})).await?;
+        enqueue(&mut tx,None,"report",&format!("{}:{recipient}",op.id),json!({"to_email":recipient,"subject":"Silicon Organizations bug report","text_body":format!("From {} ({})\n\n{}\n\nPR: {}",a.account.id,a.account.uuid,message,pr.unwrap_or("not supplied")),"kind":"bug_report"})).await?;
     }
     let r = json!({"report_id":op.id,"queued":true});
     finish(&app, &mut tx, &op.id, &r).await?;

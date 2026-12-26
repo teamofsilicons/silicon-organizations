@@ -154,6 +154,13 @@ impl From<sqlx::Error> for ApiError {
         {
             return DomainError::conflict("An operation or identifier already exists. Refresh and retry the original request.").into();
         }
+        // PostgreSQL keeps every character but this one.
+        if e.as_database_error()
+            .and_then(|e| e.code())
+            .is_some_and(|code| matches!(&*code, "22021" | "22P05"))
+        {
+            return DomainError::invalid("Text must not contain the character U+0000.").into();
+        }
         tracing::error!(error=%e,"database operation failed");
         internal(
             "The Organizations database could not finish this operation. Retry with the same idempotency key.",

@@ -595,4 +595,7 @@ impl Outcome {
 }
 mod actions;
 pub mod endpoints;
-pub use actions::{apply_action, ensure_handle_free, reconcile_votes, validate_new_member};
+pub use actions::{
+    app_settings, apply_action, ensure_handle_free, id_list, optional_switch, optional_text,
+    reconcile_votes, validate_new_member,
+};

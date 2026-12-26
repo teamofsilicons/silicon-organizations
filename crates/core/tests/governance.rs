@@ -206,6 +206,73 @@ fn failed_action_does_not_partially_modify_aggregate() {
     assert_eq!(serde_json::to_value(&o).unwrap(), before);
 }
 #[test]
+fn a_value_of_the_wrong_type_is_refused_and_never_ignored() {
+    let mut o = org(2);
+    o.logo_url = Some("https://example.test/logo.png".into());
+    o.teams.insert("design".into(), team("design"));
+    let before = serde_json::to_value(&o).unwrap();
+    let invite = json!({"action":"invite","target":"person@example.test","handle":"newperson"});
+    let admin = json!({"action":"admin_set","member":"member1","admin":true});
+    let update = json!({"action":"team_update","team":"design"});
+    let policy = json!({"action":"policy_update","scope":"org"});
+    let vote = json!({"action":"vote_start","member":"owner1"});
+    for (action, field, wrong) in [
+        (&json!({"action":"update"}), "name", json!(5)),
+        (&json!({"action":"update"}), "logo_url", json!(5)),
+        (
+            &json!({"action":"team_create","name":"Two"}),
+            "description",
+            json!(["a"]),
+        ),
+        (&update, "name", json!({"a":1})),
+        (&update, "description", json!(5)),
+        (&update, "admin_team", json!("true")),
+        (&update, "settings", json!([])),
+        (&admin, "manage_admins", json!("false")),
+        (&vote, "also_remove", json!("false")),
+        (&invite, "admin", json!("yes")),
+        (&invite, "manage_admins", json!(1)),
+        (&invite, "teams", json!("design")),
+        (&invite, "team_admins", json!([5])),
+        (&invite, "settings", json!({"mode":"sometimes"})),
+        (&policy, "settings", json!([])),
+    ] {
+        let mut input = action.clone();
+        input[field] = wrong;
+        let error = apply_action(&mut o, "owner0", &input, "wrong", 1).unwrap_err();
+        assert_eq!(error.status, 400, "{input}");
+        assert!(
+            error.message.contains(&format!("“{field}”")),
+            "{input}: {}",
+            error.message
+        );
+        assert_eq!(serde_json::to_value(&o).unwrap(), before);
+    }
+    // Left out and null stay what they were.
+    apply_action(
+        &mut o,
+        "owner0",
+        &json!({"action":"update","name":null}),
+        "a",
+        1,
+    )
+    .unwrap();
+    assert_eq!(o.name, "Example");
+    assert!(o.logo_url.is_some());
+    apply_action(
+        &mut o,
+        "owner0",
+        &json!({"action":"update","logo_url":null}),
+        "b",
+        1,
+    )
+    .unwrap();
+    assert_eq!(o.logo_url, None);
+    let nothing = json!({"action":"team_update","team":"design","name":null,"description":null,"admin_team":null});
+    apply_action(&mut o, "owner0", &nothing, "c", 1).unwrap();
+    assert_eq!(serde_json::to_value(&o.teams).unwrap(), before["teams"]);
+}
+#[test]
 fn invitation_privileges_are_the_same_as_post_join_privileges() {
     let mut o = org(1);
     o.teams.insert("design".into(), team("design"));

@@ -279,18 +279,19 @@ pub async fn resolve(
         }
         return Ok(Some(Some(links::logo(app, id))));
     }
-    if let Some(url) = body.get("logo_url") {
-        if url.as_str() == current && current.is_some() {
+    if body.get("logo_url").is_some() {
+        let url = optional_text(body, "logo_url")?;
+        if url == current && current.is_some() {
             return Ok(Some(current.map(str::to_owned)));
         }
-        if let Some(id) = url.as_str().and_then(|url| links::logo_id(app, url)) {
+        if let Some(id) = url.and_then(|url| links::logo_id(app, url)) {
             // The logo it already has, by the link an older server showed.
             if current.and_then(|url| links::logo_id(app, url)) == Some(id) {
                 return Ok(Some(current.map(str::to_owned)));
             }
             return Err(DomainError::invalid("Select the uploaded logo using its logo_id.").into());
         }
-        return Ok(Some(logo_url(url.as_str())?));
+        return Ok(Some(logo_url(url)?));
     }
     Ok(None)
 }

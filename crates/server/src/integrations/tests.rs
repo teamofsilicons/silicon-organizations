@@ -1029,6 +1029,69 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
 
 /// Changes wait for Accounts with an open transaction, and need a second connection for a moment.
 #[tokio::test]
+async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    // Accounts is only asked who is calling. Anything else would not end in a 400.
+    let accounts = live_accounts().fallback(|| async { axum::http::StatusCode::BAD_GATEWAY });
+    let server = serve(db.clone(), accounts).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let id = format!("wrong-{}", &owner[..8]);
+    let logo = "https://images.example/logo.png";
+    let mut org = Organization::new(id.clone(), "Right".into(), Some(logo.into()), now());
+    org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
+    insert_org(&db, &org).await?;
+    let before = saved(&db, &id).await?;
+
+    let silicon = json!({"action":"silicon_create","handle":"scout","display_name":"Scout"});
+    let update = json!({});
+    let create = json!({"org_id":format!("{id}-2"),"name":"New","handle":"owner"});
+    let report = json!({"message":"It broke."});
+    let (actions, patch) = (format!("orgs/{id}/actions"), format!("orgs/{id}"));
+    let (actions, patch) = (actions.as_str(), patch.as_str());
+    for (method, path, body, field, wrong) in [
+        ("POST", actions, &silicon, "teams", json!("design")),
+        ("POST", actions, &silicon, "team_admins", json!({"a":1})),
+        ("POST", actions, &silicon, "admin", json!("yes")),
+        ("POST", actions, &silicon, "manage_admins", json!(1)),
+        (
+            "POST",
+            actions,
+            &silicon,
+            "settings",
+            json!({"mode":"sometimes"}),
+        ),
+        ("POST", actions, &silicon, "settings", Value::Null),
+        ("PATCH", patch, &update, "name", json!(5)),
+        ("PATCH", patch, &update, "logo_url", json!(5)),
+        ("POST", "orgs", &create, "logo_url", json!(5)),
+        ("POST", "reports", &report, "pr", json!(5)),
+        ("POST", "reports", &report, "message", json!("zero \0")),
+    ] {
+        let mut body = body.clone();
+        body[field] = wrong;
+        let answer = reqwest::Client::new()
+            .request(method.parse()?, format!("{}/v1/{path}", server.url))
+            .bearer_auth(format!("live:{owner}"))
+            .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
+            .json(&body)
+            .send()
+            .await?;
+        assert_eq!(answer.status(), 400, "{path} {body}");
+        let text = answer.text().await?;
+        let named = text.contains(&format!("“{field}”")) || text.contains("U+0000");
+        assert!(named, "{path} {body}: {text}");
+    }
+    assert_eq!(saved(&db, &id).await?, before);
+    let asked = reqwest::get(format!("{}/v1/invites/%00", server.url)).await?;
+    assert_eq!(asked.status(), 400);
+    Ok(())
+}
+
+#[tokio::test]
 async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
         return Ok(());
