@@ -55,11 +55,6 @@ def work_done(org=None):
                    "(SELECT max(state->>'version') FROM organizations WHERE org_id=?) version", org or "")[0]
 
 
-def quiet():
-    """Until every message that is waiting now has been sent."""
-    return until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending'") == "0", 60)
-
-
 def same_key(name, send, change, org=None, equal=True):
     """The same key and input answers the same and does nothing twice. Other input is refused.
 
@@ -70,7 +65,9 @@ def same_key(name, send, change, org=None, equal=True):
     before = work_done(org)
     second = send(key, 1, False)
     same = second.status == 200 and (not equal or second.json == first.json)
-    check(f"{name}: the same key on the other copy gives the same answer", same, f"{first!r} then {second!r}")
+    one, two = first.json, second.json if isinstance(second.json, dict) else {}
+    differ = {k: (one.get(k, "missing"), two.get(k, "missing")) for k in sorted({*one, *two}) if one.get(k, "missing") != two.get(k, "missing")}
+    check(f"{name}: the same key on the other copy gives the same answer", same, f"{second.status}, different: {differ}")
     check(f"{name}: nothing is done twice", work_done(org) == before, f"{before} then {work_done(org)}")
     if change:
         refused(f"{name}: the same key with other input is refused", send(key, 1, True), 409)
@@ -428,7 +425,8 @@ def teams_and_members():
     refused("leave: no way back", call("GET", f"/v1/orgs/{org.id}", leaver), (401, 403, 404))
     check("leave: Accounts closed the work account", near("state")["accounts"][leaver.uuid]["status"] == "deleted")
     refused("leave: the last owner cannot", org.act(org.owner, "leave"), 409)
-    act_case(org, admin, "member_remove", {"member": member.uuid}, lambda v, a: member.uuid not in ids(v["members"]),
+    act_case(org, admin, "member_remove", {"member": member.uuid},
+             lambda v, a: all(m["removed_at"] for m in v["members"] if m["uuid"] == member.uuid) and member.uuid not in str(v["teams"]),
              [("no member", INVALID, {"member": ...}), ("somebody who is no member", NOT_YOURS, {"member": unknown}),
               ("an admin cannot remove an owner", 403, {"member": org.owner.uuid})], outsiders, others)
     kinds = {e["kind"] for e in org.logs(org.owner)}
@@ -672,6 +670,7 @@ def logs():
     org.do(org.owner, "team_admin_set", team=team, member=lead.uuid, admin=True)
     org.do(org.owner, "member_update", member=member.uuid, settings={"extra_apps": ["write"]})
     path = f"/v1/orgs/{org.id}/logs"
+    check("GET logs: all that Accounts told has arrived", lib.settled(db))
     refused("GET logs: a normal member", call("GET", path, member), 403)
     refused("GET logs: the owner of another organization", call("GET", path, nobody_else.stranger), NOT_YOURS)
     every = org.logs(org.owner, copy=1)
@@ -1186,7 +1185,7 @@ def privacy():
     streams = [Live(org.id, target, copy=c) for c in range(len(COPIES))]
     witness = Live(org.id, b, copy=0)
     check("live views are open", all(s.wait("ready") for s in [*streams, witness]))
-    quiet()
+    lib.quiet(db)
     last, started = near("delivered")["last"], time.time()
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=True)["vote"]
     check("the voters get a hint", witness.wait("refresh", 10, started))
@@ -1247,6 +1246,16 @@ def queue():
     def change():
         turn[0] = not turn[0]
         org.do(org.owner, "admin_set", member=member.uuid, admin=turn[0])
+    change()
+    early = row("notification")["event_key"]
+    until(lambda: sent(early), 20)
+    time.sleep(3)
+    check("a notification for somebody who never opened Organizations: the mail goes out once, Ting waits",
+          [p["by"] for p in sent(early)] == ["mail"] and row("notification")["status"] == "pending", (sent(early), row("notification")))
+    good(call("GET", f"/v1/orgs/{org.id}", member))
+    until(lambda: len(sent(early)) > 1, 20)
+    time.sleep(3)
+    check("and Ting gets it, once, when the person opens it", sorted(p["by"] for p in sent(early)) == ["mail", "ting"], [(p["by"], p["key"]) for p in sent(early)])
     outcome("a notification", change)
     near("rule", service="accounts", path="/mail$", status=503, times=4)
     now = outcome("a mail that Accounts refuses at first", change)
@@ -1273,7 +1282,7 @@ def queue():
     check("each of the twelve mails is sent once", len(mails()) == 12 and len({m["key"] for m in mails()}) == 12, len(mails()))
     again = [c for c in received("accounts", "/mail", last) if c["replayed"]]
     check("and no copy sent one a second time", again == [], again)
-    check("at the end nothing is waiting", quiet(), db.rows("SELECT kind,status,attempts,last_error FROM outbox WHERE status='pending' LIMIT 5"))
+    check("at the end nothing is waiting that could be sent", lib.quiet(db), lib.waiting(db))
     check("nothing was sent twice in all tests", (lambda keys: len(keys) == len(set(keys)))([(d["by"], d["key"]) for d in near("delivered")["items"] if d["key"]]))
 
 

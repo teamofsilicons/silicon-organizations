@@ -106,7 +106,7 @@ def point_3():
         return [d for d in near("delivered", after=last)["items"] if any(f"{n}@example.test" in d.get("to", []) for n in names)]
     until(lambda: len(mails()) >= 30, 60)
     took = time.time() - started
-    until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending'") == "0", 60)
+    lib.quiet(db)
     time.sleep(3)
     check(f"each of the 30 mails is sent once, though 11 tries failed (after {took:.0f} s)", len(mails()) == 30 and len({m['key'] for m in mails()}) == 30, len(mails()))
     calls = [c for c in received("accounts", "/mail", call_number) if c["status"] == 202 and not c["lost"]]
@@ -115,7 +115,7 @@ def point_3():
     print(f"        {len(sources)} of 2 copies sent mails")
     owners = [org.owner] + [org.new_owner(n) for n in ("ona", "pam", "target")]
     vote = org.do(owners[0], "vote_start", member=owners[3].uuid)["vote"]
-    until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending'") == "0", 60)
+    lib.quiet(db)
     before = near("delivered")["last"]
     db.rows("UPDATE organizations SET state=jsonb_set(state,ARRAY['votes',?,'expires_at'],to_jsonb(?::bigint)) WHERE org_id=?", vote, int(time.time()) - 1, org.id)
     started = time.time()

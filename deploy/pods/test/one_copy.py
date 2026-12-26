@@ -11,7 +11,7 @@ from pathlib import Path
 
 import lib
 from api import png, upload
-from lib import DATABASE, RESULT, Database, Live, Org, call, carbon, check, good, near, unique, until
+from lib import DATABASE, RESULT, Database, Live, Org, call, carbon, check, good, near, quiet, unique, until
 
 STATE, COUNTS = Path("/tmp/state"), Path("/tmp/counts.json")
 
@@ -51,11 +51,6 @@ class Client:
 
 def act(org, who, action, **fields):
     return Client("POST", f"/v1/orgs/{org.id}/actions", who, {"action": action, **fields})
-
-
-def quiet(db):
-    """Until every waiting message is sent. A logo's address, told 10 minutes after a start, may wait."""
-    return until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending' AND (kind<>'projection' OR next_at<=?)", int(time.time()) + 60) == "0", 90)
 
 
 def before():
@@ -146,7 +141,7 @@ def round_(signal, away):
     check("the app access is the same at Accounts", "write" in state["policies"][blocked.uuid]["excluded_apps"], state["policies"][blocked.uuid])
     check("the removed member is closed at Accounts and refused here", state["accounts"][removed.uuid]["status"] == "deleted"
           and call("GET", f"/v1/orgs/{access.id}", removed).status in (401, 403, 404))
-    check("every waiting message goes out", quiet(db), db.rows("SELECT kind,attempts,last_error FROM outbox WHERE status='pending' LIMIT 5"))
+    check("every waiting message goes out", quiet(db, 90), lib.waiting(db))
     time.sleep(3)
     sent = near("delivered", after=last)["items"]
     mails = [m for m in sent if any(f"{h}@example.test" in m.get("to", []) for h, _ in invites)]

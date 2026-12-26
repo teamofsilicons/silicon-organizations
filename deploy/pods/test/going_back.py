@@ -36,7 +36,7 @@ def new_logo(org, size):
 
 
 def unsent(db):
-    return db.rows("SELECT kind,attempts,last_error FROM outbox WHERE status='pending' AND kind<>'projection'")
+    return lib.waiting(db)
 
 
 def old():

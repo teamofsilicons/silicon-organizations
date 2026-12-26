@@ -307,6 +307,29 @@ def quoted(value):
     return "'" + (value if isinstance(value, str) else json.dumps(value)).replace("'", "''") + "'"
 
 
+# A notification waits until its recipient has opened Organizations once, because that registers the
+# recipient with Ting. A logo's address, told 10 minutes after a start, may wait too.
+SENDABLE = """FROM outbox WHERE status='pending' AND NOT (kind='projection' AND next_at>extract(epoch FROM now())+60)
+ AND NOT (kind='notification' AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.uuid=payload->>'recipient'))"""
+
+
+def waiting(db):
+    return db.rows(f"SELECT kind,attempts,last_error,payload->>'recipient' recipient {SENDABLE} ORDER BY id LIMIT 20")
+
+
+def quiet(db, seconds=60):
+    """Until every message that can go out now has been sent."""
+    return until(lambda: not waiting(db), seconds)
+
+
+def settled(db):
+    """Until the logs hold all that Accounts has told so far. Its events arrive some seconds later."""
+    def done():
+        return (int(db.one("SELECT value FROM service_state WHERE key='accounts_cursor'") or 0) >= near("state")["events"]
+                and db.one("SELECT count(*) FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id)") == "0")
+    return until(done, 60)
+
+
 def saved(db, org):
     """An organization as the table holds it."""
     return json.loads(db.one("SELECT state FROM organizations WHERE org_id=?", org))
