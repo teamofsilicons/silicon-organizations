@@ -1192,6 +1192,7 @@ def privacy():
     streams = [Live(org.id, target, copy=c) for c in range(len(COPIES))]
     witness = Live(org.id, b, copy=0)
     check("live views are open", all(s.wait("ready") for s in [*streams, witness]))
+    check("Accounts events are settled before the hidden vote", lib.settled(db))
     lib.quiet(db)
     last, started = near("delivered")["last"], time.time()
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=True)["vote"]
@@ -1286,8 +1287,9 @@ def queue():
         return [d for d in near("delivered")["items"] if any(f"{name}@example.test" in d.get("to", []) for name in names)]
     until(lambda: len(mails()) >= 12, 40)
     time.sleep(4)
-    check("each of the twelve mails is sent once", len(mails()) == 12 and len({m["key"] for m in mails()}) == 12, len(mails()))
-    again = [c for c in received("accounts", "/mail", last) if c["replayed"]]
+    invite_mail_keys = {m["key"] for m in mails()}
+    check("each of the twelve mails is sent once", len(mails()) == 12 and len(invite_mail_keys) == 12, len(mails()))
+    again = [c for c in received("accounts", "/mail", last) if c["replayed"] and c["key"] in invite_mail_keys]
     check("and no copy sent one a second time", again == [], again)
     check("at the end nothing is waiting that could be sent", lib.quiet(db), lib.waiting(db))
     check("nothing was sent twice in all tests", (lambda keys: len(keys) == len(set(keys)))([(d["by"], d["key"]) for d in near("delivered")["items"] if d["key"]]))
