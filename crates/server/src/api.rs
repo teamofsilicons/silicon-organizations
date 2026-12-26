@@ -664,7 +664,14 @@ pub(super) async fn action_as(
         if let Some(uuid) = input.get("account_uuid") {
             notification["recipient"] = uuid.clone();
         }
-        enqueue(&mut tx,Some(&org_id),"invite_notification",&format!("{}:invite-ting",op.id),notification).await?;
+        enqueue(
+            &mut tx,
+            Some(&org_id),
+            "invite_notification",
+            &format!("{}:invite-ting", op.id),
+            notification,
+        )
+        .await?;
         out.response["acceptance_url"] = url.into();
     }
     if action == "invite_cancel" {
