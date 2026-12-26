@@ -21,9 +21,47 @@ The image holds one program, `/server`, for ARM Linux:
 4. `/healthz` says that the program runs. `/readyz` says that its database answers. No other service can make it fail.
 5. On `SIGTERM`, `/readyz` says no, live views are sent to another copy, and no new background work starts. New requests are still taken for 5 seconds, running ones may finish, and after 23 seconds it ends in any case. A change that was cut off is finished when the caller sends it again with the same key.
 
+## Start it on the live data
+
+For whoever runs the infrastructure. The old server is stopped and stays off.
+
+1. **Copy the database.** Take the copy in the same pause as the one of Accounts: this database remembers how far it has read Accounts' events, and an older copy of Accounts would not have them. The user in `ORGANIZATIONS_DATABASE_URL` must own the database and its tables, because `migrate` changes them.
+2. **Set these:**
+
+   | Setting | Value |
+   | --- | --- |
+   | `ORGANIZATIONS_SESSION_KEY` | Unchanged from the old server. It opens saved answers, and no other key can |
+   | `ORGANIZATIONS_APP_SECRET` | Unchanged from the old server. Accounts knows this app by it |
+   | `ORGANIZATIONS_DATABASE_URL` | The new database, ending in `?sslmode=verify-full&sslrootcert=<file>` |
+   | `ORGANIZATIONS_ENVIRONMENT` | `production`. The image says `practice`, which refuses live addresses |
+   | `SILICON_ORGANIZATIONS_BACKEND_URL`, `SILICON_ORGANIZATIONS_URL` | This backend, and the site. Both `https://` |
+   | `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_CONTACTS_BACKEND_URL`, `SILICON_APPS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` | The other backends. In `production` a missing one becomes our hosted address |
+
+   The rest has a default, see [`pod.yaml`](../pod.yaml).
+3. **Run `/server migrate`.** It needs only `ORGANIZATIONS_DATABASE_URL`. It adds the empty table `live_tickets` and one line in `_sqlx_migrations`, changes no existing row, and ends with 0. Running it again does nothing.
+4. **Compare the rows now,** not later: the server starts to work on them at once.
+5. **Run `/server serve`.** It is ready when `/readyz` answers 200, which needs only the database. Accounts should run first, because every signed-in request asks it. Live views open once Accounts and Ting have answered.
+
+What the server then does by itself, without any request. In `production` this reaches real people:
+
+| What | When |
+| --- | --- |
+| Sends the mails, notifications and updates to Accounts that still wait in `outbox` | At once, up to 30 every 2 seconds. What fails is tried again, after about 4 minutes at the latest. Notifications about an invitation that has ended or an account that was closed are not sent |
+| Registers its notification types with Ting | At once, then every 10 to 30 seconds until it works. Notifications wait for it |
+| Reads Accounts' events since the last one it knows | At once, then every 2 seconds |
+| Ends votes that are over, also those that ended during the pause, and queues the messages about them | At once, then every 2 seconds |
+| Deletes uploaded logos that no organization uses, and upload counts, when older than a day | At once, then every hour |
+| Tells Accounts the new address of each uploaded logo | Once, 10 minutes after the first start |
+
+To look at the data without any of that, don't run `serve`.
+
 ## What is missing for two copies
 
 The two copies test has not passed on GitHub yet. Until it has, `pod.yaml` asks for one copy, and an update stops the old one before it starts the new one.
+
+## Not checked yet
+
+The `Pod` workflow does not build the website. The redirect for old logo links in [`route.ts`](../../web/app/api/orgs/%5B...path%5D/route.ts) has never been compiled. Run the `Tests` workflow by hand before the website goes live.
 
 ## Run two copies on your computer
 
