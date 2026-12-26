@@ -54,7 +54,7 @@ class Result:
         for name in self.failed:
             print(f"  FAILED  {name}")
         sys.stdout.flush()
-        return 1 if self.failed else 0
+        return 1 if self.failed or not self.passed else 0
 
 
 RESULT = Result()

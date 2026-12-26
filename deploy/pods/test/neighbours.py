@@ -877,9 +877,9 @@ def control(call):
         identity = str(uuid.uuid4())
         PHOTOS[identity] = {"owner": body["owner"], "png": body["png"]}
         return 200, {"id": identity}
-    if what == "rule":  # status: refuse; delay: wait first; lose: do it, but never answer
+    if what == "rule":  # status: refuse; delay: wait first; after: do it, then wait; lose: do it, but never answer
         RULES.append({"service": body["service"], "path": body["path"], "times": body.get("times", 1), "used": 0,
-                      **{k: body[k] for k in ("status", "delay", "lose", "method") if k in body}})
+                      **{k: body[k] for k in ("status", "delay", "after", "lose", "method") if k in body}})
         return 200, {}
     if what == "rules":
         used, sources = [r["used"] for r in RULES], [r.get("source") for r in RULES]
@@ -991,6 +991,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 RECEIVED.append({"n": len(RECEIVED) + 1, "service": service, "method": self.command, "path": call["path"],
                                  "query": call["query"], "key": call["key"], "status": status, "replayed": call["replayed"],
                                  "lost": bool(rule and rule.get("lose")), "source": self.client_address[0], "at": time.time()})
+        if rule and rule.get("after"):
+            time.sleep(rule["after"])
         if rule and rule.get("lose"):
             self.close_connection = True
             self.connection.shutdown(socket.SHUT_RDWR)

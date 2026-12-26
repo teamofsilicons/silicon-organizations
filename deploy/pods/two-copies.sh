@@ -44,37 +44,20 @@ two host 3 "each copy has at most 5 database connections (most: $most)" "$(yes_i
 memory=$(docker stats --no-stream --format '{{.MemUsage}}' $n-copy-1 $n-copy-2 | awk '{print $1}' | xargs)
 echo "        memory after this work: $memory"
 
-# Starts a phase, waits until it has written a file, and gives what is in it.
-phase=""
-start_phase() { # phase, point, file
-  docker exec $n-runner rm -f /tmp/running /tmp/stopped /tmp/holder
-  two "$1" "$2" &
-  phase=$!
-  for _ in $(seq 400); do
-    ! docker exec $n-runner test -e "$3" || break
-    kill -0 $phase 2> /dev/null || break
-    sleep 0.2
-  done
-}
 stop_copy_1() {
-  local started code
-  started=$(date +%s)
-  docker kill -s TERM $n-copy-1 > /dev/null
-  code=$(docker wait $n-copy-1)
-  seconds=$(($(date +%s) - started))
-  docker exec $n-runner touch /tmp/stopped
+  end_copy 1 TERM
   wait $phase
   two ended 4 "$code" "$seconds"
 }
 
-start_phase kill 3 /tmp/holder
+start_phase /tmp/holder two_copies.py kill 3
 holder=$(docker exec $n-runner cat /tmp/holder)
 docker kill -s KILL $n-copy-"$holder" > /dev/null
 wait $phase
 docker rm -f $n-copy-"$holder" > /dev/null
 copy "$holder"
 
-start_phase stop 4 /tmp/running
+start_phase /tmp/running two_copies.py stop 4
 stop_copy_1
 
 for c in 1 2; do
@@ -87,6 +70,6 @@ copy 1
 copy 2
 two 5 5
 
-start_phase late 4 /tmp/running
+start_phase /tmp/running two_copies.py late 4
 stop_copy_1
 two summary all

@@ -334,13 +334,16 @@ def main():
     what, point, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
     if what == "summary":
         points = json.loads(POINTS.read_text())
-        print("\n== Two copies")
+        print("\n== The points")
         for key, title in TITLES.items():
             passed, failed = points.get(key, [0, ["did not run"]])
             print(f"  {'PASS' if not failed else 'FAIL'}  {'Point ' + key if key != 'start' else 'Start  '}  {title} ({passed} checks passed, {len(failed)} failed)")
             for name in failed:
                 print(f"          {name}")
-        return 1 if any(points.get(key, [0, [1]])[1] for key in TITLES) else 0
+        passed = sum(points.get(key, [0])[0] for key in TITLES)
+        failed = sum(len(points[key][1]) if key in points else 1 for key in TITLES)
+        print(f"== Two copies: {passed + failed} checks, {passed} passed, {failed} failed")
+        return 1 if failed or not passed else 0
     if what not in ("ended", "host"):
         copies = lib.COPIES[:1] if what == "alone" else lib.COPIES
         lib.COPIES[:] = copies
