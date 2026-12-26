@@ -84,7 +84,7 @@ python3 scripts/package-cli.py
 python3 scripts/package-cli.py --target linux-x86_64
 ```
 
-The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. It takes a full 40-character Accounts commit so the sibling service-client dependency is reproducible. The five 0.2.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.2.0.json).
+The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. The notes of each release are in [`crates/cli/releases`](../crates/cli/releases). The five 0.2.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.2.0.json).
 
 Silicon Apps requires at least Linux x86_64, Windows x86_64 and macOS ARM64 for a normal release. Register the app and upload the verified immutable archives through the current Silicon Apps publishing flow. Retain the source commits, target execution evidence, checksums and release receipts. Do not mark a target tested merely because it compiled on another host.
 
