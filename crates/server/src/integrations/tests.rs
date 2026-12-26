@@ -1045,6 +1045,11 @@ async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
     let mut org = Organization::new(id.clone(), "Right".into(), Some(logo.into()), now());
     org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
     insert_org(&db, &org).await?;
+    sqlx::query("INSERT INTO subscriptions(uuid,registered_at) VALUES($1,$2)")
+        .bind(&owner)
+        .bind(now())
+        .execute(&db)
+        .await?;
     let before = saved(&db, &id).await?;
 
     let silicon = json!({"action":"silicon_create","handle":"scout","display_name":"Scout"});
