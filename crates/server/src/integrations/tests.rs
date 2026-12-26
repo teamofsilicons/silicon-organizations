@@ -20,6 +20,7 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let accounts_url = format!("http://{}", listener.local_addr()?);
     let accounts_task = tokio::spawn(async move { axum::serve(listener, accounts).await.unwrap() });
+    let turns = db.options().get_max_connections() as usize - 2;
     let app = App {
         db,
         accounts: AccountsClient::builder()
@@ -28,7 +29,9 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
             .build()?,
         config: Arc::new(Config {
             contacts_url: reqwest::Url::parse(&accounts_url)?,
-            accounts_pages: Default::default(),
+            accounts_pages: tokio::sync::OnceCell::new_with(Some(
+                "https://accounts.example".into(),
+            )),
             backend_url: "http://127.0.0.1:8660".into(),
             accounts_url,
             app_secret: "sa_app_local_test".into(),
@@ -46,10 +49,13 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         live_changes: tokio::sync::broadcast::channel(16).0,
         live_slots: Arc::new(tokio::sync::Semaphore::new(8)),
+        turns: Arc::new(tokio::sync::Semaphore::new(turns)),
+        stop: Arc::new(tokio::sync::watch::channel(false).0),
     };
     let router = routes()
         .merge(api::routes())
         .merge(live::routes())
+        .merge(logos::routes())
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
@@ -681,9 +687,31 @@ async fn insert_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn saved(db: &PgPool, org: &str) -> anyhow::Result<Value> {
+    Ok(
+        sqlx::query_scalar("SELECT state FROM organizations WHERE org_id=$1")
+            .bind(org)
+            .fetch_one(db)
+            .await?,
+    )
+}
+/// How the version before this one finds the upload a saved link belongs to. It deletes every
+/// other upload of that organization.
+fn older_version_finds(link: &Value) -> Option<&str> {
+    link.as_str()?
+        .strip_prefix("http://127.0.0.1/api/orgs/logos/")
+}
+async fn pictures(db: &PgPool, org: &str) -> anyhow::Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM organization_logos WHERE org_id=$1")
+            .bind(org)
+            .fetch_all(db)
+            .await?,
+    )
+}
+
 #[tokio::test]
-async fn a_new_service_address_moves_saved_logo_links_and_keeps_the_pictures() -> anyhow::Result<()>
-{
+async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
         return Ok(());
     };
@@ -691,87 +719,241 @@ async fn a_new_service_address_moves_saved_logo_links_and_keeps_the_pictures() -
     sqlx::migrate!("../../migrations").run(&db).await?;
     let sent = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
     let received = sent.clone();
-    let accounts = Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+    let accounts = live_accounts().fallback(move |uri: axum::http::Uri, body: String| {
         let body = serde_json::from_str(&body).unwrap_or(Value::Null);
         received.lock().unwrap().push((uri.path().into(), body));
         async { Json(json!({})) }
     });
     let server = serve(db.clone(), accounts).await?;
-    let saved = |org: String| {
-        let db = db.clone();
-        async move {
-            sqlx::query_as::<_, (Option<String>, i64)>(
-                "SELECT state->>'logo_url',(state->>'version')::bigint FROM organizations WHERE org_id=$1",
-            )
-            .bind(org)
-            .fetch_one(&db)
-            .await
-        }
-    };
+    let failed = |e: ApiError| anyhow::anyhow!("{:?}", e.0);
+    let owner = uuid::Uuid::new_v4().to_string();
+    let (old, new) = (
+        "http://127.0.0.1/api/orgs/logos/",
+        "http://127.0.0.1:8660/v1/logos/",
+    );
     let external = "https://images.example/logos/ours.png";
-    let mut moved = Vec::new();
-    for before in [
-        "https://organizations.teamofsilicons.com/api/orgs/logos/",
-        "https://an-earlier-address.example/v1/logos/",
-        "",
-    ] {
-        let id = uuid::Uuid::new_v4().to_string();
-        let org_id = format!("logo-{}", &id[..8]);
-        let link = if before.is_empty() {
-            external.to_owned()
+    let photo = "https://accounts.example/v1/photos/one.png";
+    let elsewhere = "https://iris.example/default.png";
+    let mut upload = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(8, 8).write_to(&mut upload, image::ImageFormat::Png)?;
+    let upload = upload.into_inner();
+
+    for before in [old, new, ""] {
+        let picture = uuid::Uuid::new_v4().to_string();
+        let id = format!("logo-{}", &picture[..8]);
+        let (link, shown) = if before.is_empty() {
+            (external.to_owned(), external.to_owned())
         } else {
-            format!("{before}{id}")
+            (format!("{before}{picture}"), format!("{new}{picture}"))
         };
-        let org = Organization::new(org_id.clone(), "Example".into(), Some(link), now());
-        insert_org(&db, &org).await?;
-        sqlx::query("INSERT INTO organization_logos(id,uploader_uuid,org_id,content_type,image_bytes,width,height,created_at) VALUES($1,'test',$2,'image/png','x',1,1,$3)")
-            .bind(&id).bind(&org_id).bind(now()).execute(&db).await?;
-        moved.push((org_id, id, org.version, before.is_empty()));
-    }
-    for _ in 0..2 {
-        logos::readdress(&server.app)
-            .await
-            .unwrap_or_else(|e| panic!("{:?}", e.0));
-    }
-    for (org_id, id, version, outside) in moved {
-        let (link, now_at) = saved(org_id.clone()).await?;
-        if outside {
-            assert_eq!((link.as_deref(), now_at), (Some(external), version));
-            continue;
+        let mut org = Organization::new(id.clone(), "Example".into(), Some(link.clone()), now());
+        org.version = 4;
+        let guest = uuid::Uuid::new_v4().to_string();
+        for (uuid, pfp_url) in [(&owner, photo), (&guest, elsewhere)] {
+            org.members.insert(uuid.clone(), serde_json::from_value(json!({"uuid":uuid,"id":"c:test.example","kind":"carbon","display_name":"Member","pfp_url":pfp_url,"org_id":id,"owner":uuid==&owner,"joined_at":now()}))?);
         }
-        let link = link.unwrap();
-        assert_eq!(link, format!("http://127.0.0.1:8660/v1/logos/{id}"));
-        assert_eq!(now_at, version + 1, "the second run changes nothing");
-        // Saving the organization again keeps the picture, and Accounts gets the new link.
-        let mut tx = db.begin().await?;
-        let org = locked(&mut tx, &org_id)
-            .await
-            .unwrap_or_else(|e| panic!("{:?}", e.0));
-        logos::attach(&server.app, &mut tx, &org)
-            .await
-            .unwrap_or_else(|e| panic!("{:?}", e.0));
-        tx.commit().await?;
-        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_logos WHERE id=$1")
-            .bind(&id)
-            .fetch_one(&db)
-            .await?;
-        assert_eq!(kept, 1);
-        let key: String = sqlx::query_scalar(
-            "SELECT event_key FROM outbox WHERE org_id=$1 AND kind='projection' AND status='pending'",
+        insert_org(&db, &org).await?;
+        if !before.is_empty() {
+            sqlx::query("INSERT INTO organization_logos(id,uploader_uuid,org_id,content_type,image_bytes,width,height,created_at) VALUES($1,'test',$2,'image/png','x',1,1,$3)")
+                .bind(&picture).bind(&id).bind(now()).execute(&db).await?;
+        }
+        let untouched = saved(&db, &id).await?;
+
+        // Shown with today's addresses, while the table keeps what it had.
+        let client = server.client.with_token(&format!("live:{owner}"));
+        let view = client.organization(&id).await?;
+        assert_eq!(view["org"]["logo_url"], shown);
+        let photo_of = |view: &Value, uuid: &str| {
+            let members = view["members"].as_array().unwrap();
+            members.iter().find(|m| m["uuid"] == uuid).unwrap()["pfp_url"].clone()
+        };
+        let shown_photo = format!("{}/v1/photos/one.png", server.app.config.accounts_url);
+        assert_eq!(photo_of(&view, &owner), shown_photo);
+        assert_eq!(photo_of(&view, &guest), elsewhere);
+        assert_eq!(saved(&db, &id).await?, untouched);
+
+        // A change of the name keeps the picture, the old link and the photos. The page may send
+        // the logo link along, as an older or as this version showed it.
+        for logo_url in [None, Some(&link), Some(&shown)] {
+            let mut body = json!({"name":"Renamed"});
+            if let Some(logo_url) = logo_url {
+                body["logo_url"] = logo_url.as_str().into();
+            }
+            let key = uuid::Uuid::new_v4().to_string();
+            let view = client.update(&id, &body, &key).await?;
+            assert_eq!(view["org"]["logo_url"], shown);
+            let state = saved(&db, &id).await?;
+            if before.is_empty() {
+                assert_eq!(state["logo_url"], external);
+            } else {
+                assert_eq!(older_version_finds(&state["logo_url"]), Some(&*picture));
+                assert_eq!(pictures(&db, &id).await?, [picture.clone()]);
+            }
+            assert_eq!(state["members"][&owner]["pfp_url"], photo);
+            assert_eq!(state["members"][&guest]["pfp_url"], elsewhere);
+        }
+
+        // Accounts learns the new link, once, under a version it has not seen yet.
+        for _ in 0..2 {
+            logos::announce(&server.app).await.map_err(failed)?;
+        }
+        let queued: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_key,next_at FROM outbox WHERE org_id=$1 AND kind='projection'",
         )
-        .bind(&org_id)
+        .bind(&id)
+        .fetch_all(&db)
+        .await?;
+        if before.is_empty() {
+            assert!(queued.is_empty());
+        } else {
+            assert_eq!(queued.len(), 1);
+            assert!(queued[0].1 > now(), "older servers get time to stop");
+            let state = saved(&db, &id).await?;
+            let last = sent.lock().unwrap().last().unwrap().1["version"].clone();
+            let mut tx = db.begin().await?;
+            worker::send(
+                &server.app,
+                &mut tx,
+                Some(&id),
+                "projection",
+                &json!({}),
+                &queued[0].0,
+            )
+            .await
+            .map_err(failed)?;
+            tx.commit().await?;
+            let (path, body) = sent.lock().unwrap().pop().unwrap();
+            assert!(path.ends_with(&id), "{path}");
+            assert_eq!(body["logo_url"], shown);
+            assert_eq!(body["name"], "Renamed");
+            assert!(body["version"].as_i64() > last.as_i64(), "{body} {last}");
+            let mut after = saved(&db, &id).await?;
+            assert_eq!(
+                after["version"].as_i64(),
+                state["version"].as_i64().map(|v| v + 1)
+            );
+            after["version"] = state["version"].clone();
+            assert_eq!(after, state, "only the version counts on");
+        }
+
+        // A new upload is shown new, saved so that the older version knows it, and replaces the old.
+        let uploaded: Value = reqwest::Client::new()
+            .post(format!("{}/v1/logos", server.url))
+            .bearer_auth(format!("live:{owner}"))
+            .header("idempotency-key", uuid::Uuid::new_v4().to_string())
+            .header("content-type", "image/png")
+            .body(upload.clone())
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let fresh = uploaded["id"].as_str().unwrap().to_owned();
+        assert_eq!(uploaded["logo_url"], format!("{new}{fresh}"));
+        let key = uuid::Uuid::new_v4().to_string();
+        let view = client.update(&id, &json!({"logo_id":fresh}), &key).await?;
+        assert_eq!(view["org"]["logo_url"], format!("{new}{fresh}"));
+        let state = saved(&db, &id).await?;
+        assert_eq!(older_version_finds(&state["logo_url"]), Some(&*fresh));
+        assert_eq!(pictures(&db, &id).await?, [fresh]);
+    }
+    Ok(())
+}
+
+/// Changes wait for Accounts with an open transaction, and need a second connection for a moment.
+#[tokio::test]
+async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(3)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&database)
+        .await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    // The listener keeps one of them, as in the real program.
+    let _listener = sqlx::postgres::PgListener::connect_with(&db).await?;
+    let accounts = live_accounts().fallback(|| async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        Json(json!({}))
+    });
+    let server = serve(db.clone(), accounts).await?;
+    let owner = uuid::Uuid::new_v4().to_string();
+    let client = server.client.with_token(&format!("live:{owner}"));
+    let mut work = Vec::new();
+    for _ in 0..12 {
+        let picture = uuid::Uuid::new_v4().to_string();
+        let id = format!("few-{}", &picture[..8]);
+        let mut org = Organization::new(id.clone(), "Few".into(), None, now());
+        org.members.insert(owner.clone(), serde_json::from_value(json!({"uuid":owner,"id":"c:test.example","kind":"carbon","display_name":"Owner","pfp_url":"","org_id":id,"owner":true,"joined_at":now()}))?);
+        insert_org(&db, &org).await?;
+        sqlx::query("INSERT INTO organization_logos(id,uploader_uuid,content_type,image_bytes,width,height,created_at) VALUES($1,$2,'image/png','x',1,1,$3)")
+            .bind(&picture).bind(&owner).bind(now()).execute(&db).await?;
+        let client = client.clone();
+        work.push(tokio::spawn(async move {
+            let key = uuid::Uuid::new_v4().to_string();
+            let changed = client
+                .update(&id, &json!({"logo_id":picture}), &key)
+                .await?;
+            let read = client.organization(&id).await?;
+            assert_eq!(changed["org"]["logo_url"], read["org"]["logo_url"]);
+            anyhow::Ok(())
+        }));
+    }
+    for done in work {
+        done.await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ten_servers_ask_accounts_for_events_as_often_as_one() -> anyhow::Result<()> {
+    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let db = PgPool::connect(&database).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    let id = format!("ev-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    insert_org(
+        &db,
+        &Organization::new(id.clone(), "Events".into(), None, now()),
+    )
+    .await?;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (count, org) = (asked.clone(), id.clone());
+    let accounts = Router::new().fallback(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let event = json!({"event_id":format!("event-{org}"),"org_id":org,"account_uuid":"someone","kind":"account.signed_in","cursor":chrono::Utc::now().timestamp_micros()});
+        async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Json(json!({"items":[event]}))
+        }
+    });
+    let server = serve(db.clone(), accounts).await?;
+    let round = async || -> anyhow::Result<()> {
+        let servers = (0..10).map(|_| worker::ingest(&server.app));
+        for result in futures_util::future::join_all(servers).await {
+            result.map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
+        }
+        Ok(())
+    };
+    round().await?;
+    round().await?;
+    let times = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        times(),
+        1,
+        "the second round came before two seconds passed"
+    );
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    round().await?;
+    assert_eq!(times(), 2);
+    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE org_id=$1")
+        .bind(&id)
         .fetch_one(&db)
         .await?;
-        worker::send(&server.app, Some(&org_id), "projection", &json!({}), &key)
-            .await
-            .unwrap_or_else(|e| panic!("{:?}", e.0));
-        let (path, body) = sent.lock().unwrap().pop().unwrap();
-        assert!(path.ends_with(&org_id), "{path}");
-        assert_eq!(
-            body,
-            json!({"name":"Example","logo_url":link,"version":version+2})
-        );
-    }
+    assert_eq!(logged, 1);
     Ok(())
 }
 

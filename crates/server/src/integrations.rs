@@ -125,7 +125,7 @@ async fn me(
     let mut groups = Vec::new();
     let mut targets = Vec::new();
     for state in states {
-        let org: Organization = serde_json::from_value(state).map_err(internal)?;
+        let org = links::open(&app, state)?;
         if org.member(&actor.account.uuid).is_err() {
             continue;
         }
@@ -225,7 +225,7 @@ async fn publishing(
     .await?;
     let mut organizations = Vec::new();
     for state in states {
-        let org: Organization = serde_json::from_value(state).map_err(internal)?;
+        let org = links::open(&app, state)?;
         if require_access(&org, &actor.account.uuid, &app_id).is_ok() {
             organizations.push(org.publishing_context(&actor.account.uuid)?);
         }
@@ -364,7 +364,7 @@ async fn service_publishing(
     .await?;
     let mut organizations = Vec::new();
     for state in states {
-        let org: Organization = serde_json::from_value(state).map_err(internal)?;
+        let org = links::open(&app, state)?;
         if require_access(&org, &uuid, &service).is_ok() {
             let mut context = org.publishing_context(&uuid)?;
             context

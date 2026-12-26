@@ -2,11 +2,16 @@
 //! mail and Ting are retried independently with stable deduplication keys.
 use super::*;
 use silicon_accounts_client::types::{IssueAppVerification, IssueUserVerification};
+/// How long one server may take to ask Accounts for events before another one may try.
+const EVENTS_LEASE: f64 = 40.0;
+const EVENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// Every server runs this. What must happen once is either locked row by row, or claimed.
 pub async fn run(app: App) {
     let delivery = async {
         let mut next_registration = 0;
         let mut failures = 0u32;
-        loop {
+        while !app.stopping() {
             if app.config.delivery != "local"
                 && !app.catalog_ready.load(std::sync::atomic::Ordering::Acquire)
                 && now() >= next_registration
@@ -18,8 +23,9 @@ pub async fn run(app: App) {
                         failures = 0;
                     }
                     Err(e) => {
+                        // Until it works this server opens no live views, so do not wait for long.
                         failures += 1;
-                        next_registration = now() + (5i64 << failures.min(6)).min(300);
+                        next_registration = now() + (5i64 << failures.min(3)).min(30);
                         tracing::warn!(code=%e.0.code,"Ting type registration pending; retry scheduled");
                     }
                 }
@@ -27,34 +33,77 @@ pub async fn run(app: App) {
             if let Err(e) = deliver(&app).await {
                 tracing::warn!(code=%e.0.code,"Outbox processing will retry");
             }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            pause(&app).await;
         }
     };
     let events = async {
-        loop {
+        while !app.stopping() {
             if let Err(e) = ingest(&app).await {
                 tracing::warn!(code=%e.0.code,"Accounts event ingestion will retry");
             }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            pause(&app).await;
         }
     };
     let votes = async {
-        let mut last_logo_prune = 0;
-        loop {
-            if now() - last_logo_prune >= 3600 {
-                if let Err(e) = logos::prune(&app).await {
+        let mut announced = false;
+        let mut next_prune = 0;
+        while !app.stopping() {
+            if !announced {
+                match logos::announce(&app).await {
+                    Ok(()) => announced = true,
+                    Err(e) => tracing::warn!(code=%e.0.code,"Logo addresses will be sent later"),
+                }
+            }
+            if now() >= next_prune {
+                next_prune = now() + 60;
+                if let Err(e) = prune_logos(&app).await {
                     tracing::warn!(code=%e.0.code,"Unused logo cleanup will retry");
-                } else {
-                    last_logo_prune = now();
                 }
             }
             if let Err(e) = expire_votes(&app).await {
                 tracing::warn!(code=%e.0.code,"Vote expiration will retry");
             }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            pause(&app).await;
         }
     };
     tokio::join!(delivery, events, votes);
+}
+async fn pause(app: &App) {
+    tokio::select! {
+        _ = app.stopped() => {},
+        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {},
+    }
+}
+/// True for one server at a time: the work called `name` is due, and is this server's now. Nobody
+/// else gets it for `seconds`, unless `due_in` says otherwise before.
+async fn claim(app: &App, name: &str, seconds: f64) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "WITH due AS (UPDATE service_state SET value=to_jsonb(extract(epoch FROM clock_timestamp())::float8+$2) WHERE key=$1 AND value::float8<=extract(epoch FROM clock_timestamp())::float8 RETURNING 1),
+         first AS (INSERT INTO service_state(key,value) VALUES($1,to_jsonb(extract(epoch FROM clock_timestamp())::float8+$2)) ON CONFLICT(key) DO NOTHING RETURNING 1)
+         SELECT EXISTS(SELECT 1 FROM due) OR EXISTS(SELECT 1 FROM first)",
+    )
+    .bind(name)
+    .bind(seconds)
+    .fetch_one(&app.db)
+    .await?)
+}
+async fn due_in(app: &App, name: &str, seconds: f64) -> ApiResult<()> {
+    sqlx::query("UPDATE service_state SET value=to_jsonb(extract(epoch FROM clock_timestamp())::float8+$2) WHERE key=$1")
+        .bind(name)
+        .bind(seconds)
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+async fn prune_logos(app: &App) -> ApiResult<()> {
+    if !claim(app, "logo_prune_due", 3600.0).await? {
+        return Ok(());
+    }
+    let pruned = logos::prune(app).await;
+    if pruned.is_err() {
+        due_in(app, "logo_prune_due", 60.0).await?;
+    }
+    pruned
 }
 pub(crate) async fn app_proof(app: &App, scope: &str, key: &str) -> ApiResult<String> {
     let proof = app
@@ -149,8 +198,8 @@ pub async fn enroll(app: &App, uuid: &str, token: &str) -> ApiResult<()> {
 }
 pub async fn drain_authority(app: &App, op: &str) -> ApiResult<()> {
     loop {
-        let mut tx = app.db.begin().await?;
-        let row=sqlx::query("SELECT id,event_key,org_id,kind,payload FROM outbox WHERE status='pending' AND kind IN ('policy','close') AND event_key LIKE $1 ORDER BY id FOR UPDATE LIMIT 1").bind(format!("{op}:%")).fetch_optional(&mut *tx).await?;
+        let mut tx = app.begin_long().await?;
+        let row=sqlx::query("SELECT id,event_key,org_id,kind,payload FROM outbox WHERE status='pending' AND kind IN ('policy','close') AND event_key LIKE $1 ORDER BY id FOR UPDATE LIMIT 1").bind(format!("{op}:%")).fetch_optional(&mut **tx).await?;
         let Some(row) = row else {
             tx.commit().await?;
             break;
@@ -166,8 +215,11 @@ pub async fn drain_authority(app: &App, op: &str) -> ApiResult<()> {
 }
 async fn deliver(app: &App) -> ApiResult<()> {
     for _ in 0..30 {
-        let mut tx = app.db.begin().await?;
-        let row=sqlx::query("SELECT id,event_key,org_id,kind,payload FROM outbox WHERE status='pending' AND next_at<=$1 ORDER BY CASE WHEN kind IN ('policy','close') THEN 0 ELSE 1 END,id FOR UPDATE SKIP LOCKED LIMIT 1").bind(now()).fetch_optional(&mut *tx).await?;
+        if app.stopping() {
+            break;
+        }
+        let mut tx = app.begin_long().await?;
+        let row=sqlx::query("SELECT id,event_key,org_id,kind,payload FROM outbox WHERE status='pending' AND next_at<=$1 ORDER BY CASE WHEN kind IN ('policy','close') THEN 0 ELSE 1 END,id FOR UPDATE SKIP LOCKED LIMIT 1").bind(now()).fetch_optional(&mut **tx).await?;
         let Some(row) = row else {
             tx.commit().await?;
             break;
@@ -191,7 +243,7 @@ async fn send_row(
     if matches!(kind.as_str(), "notification" | "invite_notification")
         && let Some(org) = org.as_deref()
     {
-        let current = load(app, org).await?;
+        let current = load_with(app, &mut **tx, org).await?;
         if let Some(reason) = superseded_reason(&current, &kind, &payload, now()) {
             sqlx::query(
                 "UPDATE outbox SET status='superseded',last_error=$2,next_at=0 WHERE id=$1",
@@ -203,7 +255,7 @@ async fn send_row(
             return Ok(());
         }
     }
-    let result = send(app, org.as_deref(), &kind, &payload, &key).await;
+    let result = send(app, tx, org.as_deref(), &kind, &payload, &key).await;
     match result {
         Ok(()) => {
             sqlx::query("UPDATE outbox SET status=$2,sent_at=$3,attempts=attempts+1,last_error=NULL WHERE id=$1").bind(id).bind(if app.config.delivery=="local"&&matches!(kind.as_str(),"notification"|"invite_notification"|"mail"|"report"){"recorded"}else{"sent"}).bind(now()).execute(&mut **tx).await?;
@@ -252,6 +304,7 @@ fn superseded_reason(
 
 pub(crate) async fn send(
     app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: Option<&str>,
     kind: &str,
     p: &Value,
@@ -277,7 +330,7 @@ pub(crate) async fn send(
                 .organization_policy(org, field(p, "uuid")?, &p["policy"], key)
                 .await
             {
-                let current = load(app, org).await?;
+                let current = load_with(app, &mut **tx, org).await?;
                 if !(error.is_code("stale_org_policy")
                     && current.version + 2 > p["policy"]["version"].as_i64().unwrap_or(i64::MAX))
                 {
@@ -297,13 +350,17 @@ pub(crate) async fn send(
                 .await?;
         }
         "projection" => {
-            // Sent as it is now, so a late retry never brings back an older name or logo.
+            // Sent as it is now, so a late retry never brings back an older name or logo. Accounts
+            // refuses other content under a version it has seen, and the last change of this
+            // organization used the next one. So this counts as a change of its own.
             let org = org.ok_or_else(|| internal("Projection lacks organization"))?;
-            let current = load(app, org).await?;
+            let mut current = locked(app, tx, org).await?;
+            current.version += 1;
             let body = json!({"name":current.name,"logo_url":current.logo_url,"version":current.version+1});
             app.app()
                 .organization_upsert(org, &body, &format!("{key}:{}", current.version))
                 .await?;
+            save_org(app, tx, &current).await?;
         }
         "mail" | "report" => {
             if app.config.delivery != "local" {
@@ -396,20 +453,52 @@ pub(crate) async fn send(
     }
     Ok(())
 }
-async fn ingest(app: &App) -> ApiResult<()> {
+/// All servers together ask Accounts as often as one would: whoever has the claim asks, and the next
+/// one is due two seconds after the answer.
+pub(crate) async fn ingest(app: &App) -> ApiResult<()> {
+    const DUE: &str = "accounts_events_due";
+    if !claim(app, DUE, EVENTS_LEASE).await? {
+        return Ok(());
+    }
+    let result = tokio::select! {
+        result = async { fetch_events(app).await?; process_events(app).await } => result,
+        _ = app.stopped() => return due_in(app, DUE, 0.0).await,
+    };
+    due_in(app, DUE, 2.0).await?;
+    result
+}
+async fn fetch_events(app: &App) -> ApiResult<()> {
+    let cursor: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM service_state WHERE key='accounts_cursor'")
+            .fetch_optional(&app.db)
+            .await?;
+    let cursor = cursor.and_then(|v| v.as_i64()).unwrap_or(0);
+    // No transaction and no connection is held while Accounts answers.
+    let accounts = app
+        .accounts
+        .clone()
+        .with_timeout(std::time::Duration::from_secs(10));
+    let client = accounts.as_app(APP_ID, &app.config.app_secret);
+    let result = tokio::time::timeout(EVENTS_TIMEOUT, client.organization_events(cursor))
+        .await
+        .map_err(|_| internal("Accounts did not list its events in time."))??;
+    let items = result["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(());
+    }
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO service_state(key,value) VALUES('accounts_cursor','0') ON CONFLICT(key) DO NOTHING").execute(&mut *tx).await?;
-    let cursor: Value = sqlx::query_scalar(
-        "SELECT value FROM service_state WHERE key='accounts_cursor' FOR UPDATE",
+    // An older server holds this row while it asks. Then these events are its work, not ours.
+    let held: Option<Value> = sqlx::query_scalar(
+        "SELECT value FROM service_state WHERE key='accounts_cursor' FOR UPDATE SKIP LOCKED",
     )
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    let result = app
-        .app()
-        .organization_events(cursor.as_i64().unwrap_or(0))
-        .await?;
-    let mut next = cursor.as_i64().unwrap_or(0);
-    for event in result["items"].as_array().cloned().unwrap_or_default() {
+    if held.and_then(|v| v.as_i64()) != Some(cursor) {
+        return Ok(());
+    }
+    let mut next = cursor;
+    for event in items {
         let sequence = event["cursor"]
             .as_i64()
             .ok_or_else(|| internal("Accounts event cursor missing"))?;
@@ -420,7 +509,12 @@ async fn ingest(app: &App) -> ApiResult<()> {
         .bind(json!(next))
         .execute(&mut *tx)
         .await?;
-    let pending:Vec<Value>=sqlx::query_scalar("SELECT payload FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id) ORDER BY cursor LIMIT 200 FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+async fn process_events(app: &App) -> ApiResult<()> {
+    let mut tx = app.begin_long().await?;
+    let pending:Vec<Value>=sqlx::query_scalar("SELECT payload FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id) ORDER BY cursor LIMIT 200 FOR UPDATE SKIP LOCKED").fetch_all(&mut **tx).await?;
     for event in pending {
         let org_id = field(&event, "org_id")?;
         let account = field(&event, "account_uuid")?;
@@ -430,14 +524,14 @@ async fn ingest(app: &App) -> ApiResult<()> {
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
             .map(|x| x.timestamp())
             .unwrap_or_else(now);
-        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,app,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(event_key) DO NOTHING").bind(org_id).bind(format!("accounts:{}",field(&event,"event_id")?)).bind(occurred).bind(kind).bind(event["actor_id"].as_str().unwrap_or(account)).bind(account).bind(event["app_id"].as_str()).bind(event.get("details").cloned().unwrap_or(json!({}))).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,app,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(event_key) DO NOTHING").bind(org_id).bind(format!("accounts:{}",field(&event,"event_id")?)).bind(occurred).bind(kind).bind(event["actor_id"].as_str().unwrap_or(account)).bind(account).bind(event["app_id"].as_str()).bind(event.get("details").cloned().unwrap_or(json!({}))).execute(&mut **tx).await?;
         if kind.contains("profile")
             || kind.contains("photo")
             || kind.contains("id.changed")
             || kind.contains("id_changed")
             || kind == "account.rename"
         {
-            let mut org = locked(&mut tx, org_id).await?;
+            let mut org = locked(app, &mut tx, org_id).await?;
             if let Some(member) = org
                 .members
                 .get_mut(account)
@@ -451,7 +545,7 @@ async fn ingest(app: &App) -> ApiResult<()> {
                     Ok(summary) => {
                         member.account = parse_account(&summary)?;
                         org.version += 1;
-                        save_org(&mut tx, &org).await?;
+                        save_org(app, &mut tx, &org).await?;
                     }
                     Err(error) if error.status() == Some(404) => {}
                     Err(error) => return Err(error.into()),
@@ -461,22 +555,25 @@ async fn ingest(app: &App) -> ApiResult<()> {
         live::changed(&mut tx, org_id).await?;
         sqlx::query("UPDATE accounts_event_inbox SET processed=true WHERE event_id=$1")
             .bind(field(&event, "event_id")?)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
     tx.commit().await?;
     Ok(())
 }
 async fn expire_votes(app: &App) -> ApiResult<()> {
+    if !claim(app, "votes_due", 2.0).await? {
+        return Ok(());
+    }
     let mut tx = app.db.begin().await?;
     let rows=sqlx::query("SELECT state FROM organizations WHERE jsonb_path_exists(state,'$.votes.* ? (@.status == \"open\")') FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
     for row in rows {
-        let mut org: Organization = serde_json::from_value(row.get("state")).map_err(internal)?;
+        let mut org = links::open(app, row.get("state"))?;
         let mut out = Outcome::default();
         reconcile_votes(&mut org, now(), &mut out)?;
         if !out.events.is_empty() {
             org.version += 1;
-            save_org(&mut tx, &org).await?;
+            save_org(app, &mut tx, &org).await?;
             effects(
                 &mut tx,
                 &org,

@@ -69,7 +69,7 @@ async fn auth(
         validate_token_replay(&app, &r).await?;
         return Ok(Json(r));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         let r = app.unseal(&r)?;
         validate_token_replay(&app, &r).await?;
@@ -146,7 +146,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>
         .await?;
     let mut invites = Vec::new();
     for state in states {
-        let org: Organization = serde_json::from_value(state).map_err(internal)?;
+        let org = links::open(&app, state)?;
         for m in org
             .members
             .values()
@@ -249,7 +249,7 @@ async fn create(
     if body.get("logo_id").is_none() {
         logo_url(body["logo_url"].as_str())?;
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
@@ -275,12 +275,12 @@ async fn create(
     }
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("org:{id}"))
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM organizations WHERE org_id=$1)")
             .bind(&id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     if exists {
         return Err(DomainError::conflict("This org ID is already in use.").into());
@@ -317,9 +317,9 @@ async fn create(
         "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
     )
     .bind(&id)
-    .bind(serde_json::to_value(&org).map_err(internal)?)
+    .bind(links::close(&app, &org, None)?)
     .bind(now())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     logos::attach(&app, &mut tx, &org).await?;
     let mut outcome = Outcome::default();
@@ -415,7 +415,7 @@ pub(super) async fn action_as(
             replay_action(&app, &org_id, &a.account.uuid, &body, r, integration_app).await?,
         ));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         worker::drain_authority(&app, &op.id).await?;
@@ -431,7 +431,7 @@ pub(super) async fn action_as(
             .await?,
         ));
     }
-    let mut org = locked(&mut tx, &org_id).await?;
+    let mut org = locked(&app, &mut tx, &org_id).await?;
     org.member(&a.account.uuid)?;
     if let Some(app_id) = integration_app {
         integrations::require_access(&org, &a.account.uuid, app_id)?;
@@ -692,7 +692,7 @@ pub(super) async fn action_as(
             )
             .await?;
     }
-    save_org(&mut tx, &org).await?;
+    save_org(&app, &mut tx, &org).await?;
     if let Some(app_id) = integration_app {
         for event in &mut out.events {
             event.app = Some(app_id.into());
@@ -988,7 +988,7 @@ async fn answer_invite(
         worker::drain_authority(&app, &op.id).await?;
         return Ok(Json(r));
     }
-    let mut tx = app.db.begin().await?;
+    let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
         tx.commit().await?;
         let result = app.unseal(&r)?;
@@ -1000,9 +1000,10 @@ async fn answer_invite(
     }
     let org_id: Option<String> = sqlx::query_scalar("SELECT org_id FROM invitations WHERE id=$1")
         .bind(&id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
     let mut org = locked(
+        &app,
         &mut tx,
         &org_id.ok_or_else(|| DomainError::missing("Invitation not found."))?,
     )
@@ -1126,10 +1127,10 @@ async fn answer_invite(
         .or_else(|| result.pointer("/work_account/uuid").and_then(Value::as_str))
     {
         sqlx::query("UPDATE people_invitations SET recipient=$2 WHERE invitation_id=$1 AND recipient IS NULL")
-            .bind(&id).bind(peer).execute(&mut *tx).await?;
+            .bind(&id).bind(peer).execute(&mut **tx).await?;
     }
     org.version += 1;
-    save_org(&mut tx, &org).await?;
+    save_org(&app, &mut tx, &org).await?;
     effects(&mut tx, &org, &out, &op.id).await?;
     finish(&app, &mut tx, &op.id, &result).await?;
     tx.commit().await?;

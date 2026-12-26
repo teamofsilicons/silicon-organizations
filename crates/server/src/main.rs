@@ -15,10 +15,11 @@ use sha2::{Digest, Sha256};
 use silicon_accounts_client::AccountsClient;
 use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 mod api;
 mod contacts;
 mod integrations;
+mod links;
 mod live;
 mod logos;
 mod notifications;
@@ -34,6 +35,31 @@ pub struct App {
     pub catalog_ready: Arc<std::sync::atomic::AtomicBool>,
     pub live_changes: tokio::sync::broadcast::Sender<Option<String>>,
     pub live_slots: Arc<tokio::sync::Semaphore>,
+    /// Transactions that may wait for another service at the same time, see `begin_long`.
+    pub turns: Arc<tokio::sync::Semaphore>,
+    /// Becomes true when this server has to stop.
+    pub stop: Arc<tokio::sync::watch::Sender<bool>>,
+}
+/// A transaction that stays open while another service answers.
+pub struct LongTx {
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    _turn: tokio::sync::OwnedSemaphorePermit,
+}
+impl LongTx {
+    pub async fn commit(self) -> std::result::Result<(), sqlx::Error> {
+        self.tx.commit().await
+    }
+}
+impl std::ops::Deref for LongTx {
+    type Target = sqlx::Transaction<'static, sqlx::Postgres>;
+    fn deref(&self) -> &Self::Target {
+        &self.tx
+    }
+}
+impl std::ops::DerefMut for LongTx {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.tx
+    }
 }
 pub struct Config {
     pub accounts_url: String,
@@ -54,6 +80,32 @@ pub struct Config {
 impl App {
     pub fn app(&self) -> silicon_accounts_client::AppClient<'_> {
         self.accounts.as_app(APP_ID, &self.config.app_secret)
+    }
+    /// For a transaction that waits for another service, or that saves something beside itself on a
+    /// second connection. There are fewer turns than connections, so that second one, and every
+    /// short question, always finds a free connection.
+    pub async fn begin_long(&self) -> ApiResult<LongTx> {
+        let turn = self.turns.clone().acquire_owned();
+        let Ok(turn) = tokio::time::timeout(Duration::from_secs(20), turn).await else {
+            return Err(DomainError::new(
+                503,
+                "server_busy",
+                "Too many changes are being made right now.",
+                "Retry shortly with the same idempotency key.",
+            )
+            .into());
+        };
+        Ok(LongTx {
+            _turn: turn.map_err(internal)?,
+            tx: self.db.begin().await?,
+        })
+    }
+    pub fn stopping(&self) -> bool {
+        *self.stop.borrow()
+    }
+    /// Waits until this server has to stop.
+    pub async fn stopped(&self) {
+        let _ = self.stop.subscribe().wait_for(|stop| *stop).await;
     }
     pub fn seal(&self, value: &Value) -> ApiResult<String> {
         let mut nonce = [0u8; 12];
@@ -320,14 +372,25 @@ pub async fn prepared(app: &App, operation: &str, step: &str, body: &Value) -> A
     Ok(value)
 }
 pub async fn load(app: &App, org: &str) -> ApiResult<Organization> {
+    load_with(app, &app.db, org).await
+}
+/// Inside a transaction, read with it: a second connection may not be free.
+pub async fn load_with<'c>(
+    app: &App,
+    db: impl sqlx::PgExecutor<'c>,
+    org: &str,
+) -> ApiResult<Organization> {
     let v: Option<Value> = sqlx::query_scalar("SELECT state FROM organizations WHERE org_id=$1")
         .bind(org)
-        .fetch_optional(&app.db)
+        .fetch_optional(db)
         .await?;
-    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
-        .map_err(internal)
+    links::open(
+        app,
+        v.ok_or_else(|| DomainError::missing("Organization not found."))?,
+    )
 }
 pub async fn locked(
+    app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &str,
 ) -> ApiResult<Organization> {
@@ -336,16 +399,25 @@ pub async fn locked(
             .bind(org)
             .fetch_optional(&mut **tx)
             .await?;
-    serde_json::from_value(v.ok_or_else(|| DomainError::missing("Organization not found."))?)
-        .map_err(internal)
+    links::open(
+        app,
+        v.ok_or_else(|| DomainError::missing("Organization not found."))?,
+    )
 }
 pub async fn save_org(
+    app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: &Organization,
 ) -> ApiResult<()> {
+    let members: Option<Value> =
+        sqlx::query_scalar("SELECT state->'members' FROM organizations WHERE org_id=$1")
+            .bind(&org.org_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
     sqlx::query("UPDATE organizations SET state=$2,updated_at=$3 WHERE org_id=$1")
         .bind(&org.org_id)
-        .bind(serde_json::to_value(org).map_err(internal)?)
+        .bind(links::close(app, org, members.as_ref())?)
         .bind(now())
         .execute(&mut **tx)
         .await?;
@@ -412,11 +484,27 @@ pub async fn effects(
     }
     Ok(())
 }
-async fn health(State(app): State<App>) -> ApiResult<Json<Value>> {
-    sqlx::query("SELECT 1").execute(&app.db).await?;
-    Ok(Json(
-        json!({"ready":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}),
-    ))
+/// The program runs. It asks nobody.
+async fn healthz() -> Json<Value> {
+    Json(json!({"alive":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}))
+}
+/// It can work: its database answers, and it is not about to stop. Other services do not count.
+async fn readyz(State(app): State<App>) -> Response {
+    let database = async {
+        let question = sqlx::query("SELECT 1").execute(&app.db);
+        matches!(
+            tokio::time::timeout(Duration::from_secs(3), question).await,
+            Ok(Ok(_))
+        )
+    };
+    let ready = !app.stopping() && database.await;
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let body = json!({"ready":ready,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")});
+    (status, Json(body)).into_response()
 }
 async fn meta(State(app): State<App>) -> Json<Value> {
     let (pages, backend) = (&app.config.public_url, &app.config.backend_url);
@@ -469,13 +557,93 @@ async fn secure_ting_receiver_connects() {
     drop(receiver);
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn env(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.into())
+}
+/// One JSON object per line, except on a developer's own computer.
+fn configure_logs() {
+    let logs = tracing_subscriber::fmt().with_env_filter(env("ORGANIZATIONS_LOG", "info"));
+    if env("ORGANIZATIONS_ENVIRONMENT", "development") == "development" {
+        logs.init();
+    } else {
+        logs.json().flatten_event(true).init();
+    }
+}
+
+fn main() -> anyhow::Result<()> {
     configure_tls();
-    tracing_subscriber::fmt()
-        .with_env_filter(std::env::var("ORGANIZATIONS_LOG").unwrap_or_else(|_| "info".into()))
-        .init();
-    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+    configure_logs();
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    // Tokio reads this setting by itself. Without it, it would start a thread for every core of the
+    // machine, which is far more than one small copy may use.
+    if env("TOKIO_WORKER_THREADS", "").is_empty() {
+        runtime.worker_threads(2);
+    }
+    let runtime = runtime.enable_all().build()?;
+    let command = std::env::args().nth(1);
+    let result = match command.as_deref() {
+        None | Some("serve") => runtime.block_on(serve()),
+        Some("migrate") => runtime.block_on(migrate()),
+        Some(other) => Err(anyhow::anyhow!(
+            "Unknown command “{other}”. Use serve or migrate."
+        )),
+    };
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result
+}
+
+async fn database(connections: u32) -> anyhow::Result<PgPool> {
+    let url = env(
+        "ORGANIZATIONS_DATABASE_URL",
+        "postgres://postgres@127.0.0.1:5548/organizations",
+    );
+    Ok(sqlx::postgres::PgPoolOptions::new()
+        .max_connections(connections)
+        .connect(&url)
+        .await?)
+}
+/// Brings the database up to date. It leaves changes of a newer version alone, so that an older
+/// version can still be started.
+async fn migrate() -> anyhow::Result<()> {
+    let db = database(1).await?;
+    let mut migrator = sqlx::migrate!("../../migrations");
+    migrator.set_ignore_missing(true).run(&db).await?;
+    tracing::info!("the database is up to date");
+    Ok(())
+}
+/// `serve` changes no tables. Without the ones it needs it says so at once.
+async fn check_migrated(db: &PgPool) -> anyhow::Result<()> {
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(db)
+            .await
+            .unwrap_or_default();
+    match sqlx::migrate!("../../migrations")
+        .iter()
+        .find(|change| !applied.contains(&change.version))
+    {
+        Some(change) => Err(anyhow::anyhow!(
+            "The database lacks change {}. Run “organizations-api migrate” first.",
+            change.version
+        )),
+        None => Ok(()),
+    }
+}
+async fn stop_signal() -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = terminate.recv() => Ok(()),
+        interrupted = tokio::signal::ctrl_c() => interrupted,
+    }
+}
+/// After the signal, requests are still accepted for this long: whoever sends them needs a moment
+/// to notice that `/readyz` says no.
+const STOP_ACCEPTING: Duration = Duration::from_secs(5);
+/// Then what is running may finish. Work that takes longer is done again later, by its saved key.
+const STOP_WITHIN: Duration = Duration::from_secs(23);
+
+async fn serve() -> anyhow::Result<()> {
     let environment = env("ORGANIZATIONS_ENVIRONMENT", "development");
     let secret = env("ORGANIZATIONS_SESSION_KEY", "");
     if secret.len() < 32 {
@@ -528,14 +696,14 @@ async fn main() -> anyhow::Result<()> {
             "Production requires HTTPS URLs and live delivery."
         ));
     }
-    let db = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(15)
-        .connect(&env(
-            "ORGANIZATIONS_DATABASE_URL",
-            "postgres://postgres@127.0.0.1:5548/organizations",
-        ))
-        .await?;
-    sqlx::migrate!("../../migrations").run(&db).await?;
+    let connections: u32 = env("ORGANIZATIONS_DATABASE_CONNECTIONS", "5").parse()?;
+    if connections < 3 {
+        return Err(anyhow::anyhow!(
+            "ORGANIZATIONS_DATABASE_CONNECTIONS must be 3 or more."
+        ));
+    }
+    let db = database(connections).await?;
+    check_migrated(&db).await?;
     let state = App {
         db,
         accounts: AccountsClient::new(&config.accounts_url)?,
@@ -547,20 +715,21 @@ async fn main() -> anyhow::Result<()> {
         catalog_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         live_changes: tokio::sync::broadcast::channel(256).0,
         live_slots: Arc::new(tokio::sync::Semaphore::new(128)),
+        // One connection listens for changes, one stays free for short questions.
+        turns: Arc::new(tokio::sync::Semaphore::new(connections as usize - 2)),
+        stop: Arc::new(tokio::sync::watch::channel(false).0),
         cipher: Arc::new(
             Aes256Gcm::new_from_slice(&Sha256::digest(secret))
                 .map_err(|_| anyhow::anyhow!("Invalid key"))?,
         ),
     };
-    logos::readdress(&state)
-        .await
-        .map_err(|e| anyhow::anyhow!("Saved logo links: {}", e.0.message))?;
     let worker_state = state.clone();
-    tokio::spawn(async move { worker::run(worker_state).await });
+    let worker = tokio::spawn(async move { worker::run(worker_state).await });
     tokio::spawn(live::listen_changes(state.clone()));
+    let stopping = state.clone();
     let router = Router::new()
-        .route("/healthz", get(health))
-        .route("/readyz", get(health))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/v1/meta", get(meta))
         .route(
             "/v1/openapi.json",
@@ -613,10 +782,29 @@ async fn main() -> anyhow::Result<()> {
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind,"Organizations API ready");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let closing = stopping.clone();
+    let mut server = tokio::spawn(
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                closing.stopped().await;
+                tokio::time::sleep(STOP_ACCEPTING).await;
+            })
+            .into_future(),
+    );
+    tokio::select! {
+        ended = &mut server => return Ok(ended??),
+        signal = stop_signal() => signal?,
+    }
+    tracing::info!("stopping");
+    stopping.stop.send_replace(true);
+    let finished = async { tokio::join!(server, worker) };
+    match tokio::time::timeout(STOP_WITHIN, finished).await {
+        Ok((server, worker)) => {
+            server??;
+            worker?;
+            tracing::info!("stopped");
+        }
+        Err(_) => tracing::warn!("stopped before everything was finished"),
+    }
     Ok(())
 }

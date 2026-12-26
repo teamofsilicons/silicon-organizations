@@ -148,6 +148,9 @@ async fn events(
     mut headers: HeaderMap,
 ) -> ApiResult<Response> {
     let org = handle(&org)?;
+    if app.stopping() {
+        return Err(ting_error(ting_client::Error::network()));
+    }
     if let Some(ticket) = &opening.ticket {
         headers = redeem(&app, &org, ticket, &headers).await?;
     }
@@ -185,6 +188,7 @@ async fn events(
         // Dropping the response cancels in-flight work as well as the socket.
         tokio::select! {
             _ = tx.closed() => {},
+            _ = app.stopped() => { emit(&tx, "reconnect", json!({})); },
             result = receive(&app, &org, &a, socket, changes, digest, &tx) => {
                 if let Err(error) = result {
                     let name = if matches!(error.0.status, 401 | 403 | 404) { "closed" } else { "unavailable" };
@@ -250,7 +254,9 @@ async fn receive(
     tx: &Sender,
 ) -> ApiResult<()> {
     let session_id = socket.session_id().to_owned();
-    let lifetime = tokio::time::sleep(Duration::from_secs(300));
+    // Not all at the same moment, when many views were opened together.
+    let lifetime = Duration::from_secs(rand::random_range(240..=300));
+    let lifetime = tokio::time::sleep(lifetime);
     tokio::pin!(lifetime);
     let mut check = tokio::time::interval(Duration::from_secs(20));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
