@@ -1495,7 +1495,8 @@ async fn listen(url: &str, accounts: &str, store: &Path, org: &str) -> AnyResult
             };
             failures = failures.saturating_add(1);
             tokio::time::sleep(std::time::Duration::from_millis(
-                wait.min(30) * 1000 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
+                // Up to two seconds more, so that listeners sent away together do not all return at once.
+                wait.min(30) * 1000 + 8 * u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
             ))
             .await;
         }

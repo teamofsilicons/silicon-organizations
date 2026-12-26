@@ -49,6 +49,26 @@ test("reconnect gets a new session, ignores old events, and cleanup prevents rec
   run.sources[1].emit("error"); run.stop(); t.mock.timers.tick(60000); await opened();
   assert.equal(run.sources.length, 2);
 });
+test("viewers sent away together come back spread out, and wait longer each time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const random = t.mock.method(Math, "random", () => 0);
+  const waits = async (value: number) => {
+    random.mock.mockImplementation(() => value);
+    const run = setup(); await opened();
+    const found: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      run.sources[i].emit("ready", ready);
+      run.sources[i].emit("reconnect");
+      let waited = 0;
+      while (run.sources.length === i + 1) { t.mock.timers.tick(50); waited += 50; await opened(); }
+      found.push(waited);
+    }
+    run.stop();
+    return found;
+  };
+  assert.deepEqual(await waits(0), [250, 2000, 4000, 8000]);
+  assert.deepEqual(await waits(1), [3000, 2500, 5000, 10000]);
+});
 test("revocation and account switches stop without reusing cached authority", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const first = setup(); t.after(first.stop); await opened();
