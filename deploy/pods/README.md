@@ -27,6 +27,7 @@ You need Docker.
 
 ```sh
 docker build -t organizations-pod .
+bash deploy/pods/try-image.sh    # one copy: migrate, ready, stop
 bash deploy/pods/two-copies.sh
 ```
 
