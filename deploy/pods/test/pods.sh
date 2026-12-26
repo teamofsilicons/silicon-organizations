@@ -42,7 +42,7 @@ world() {
   trap 'exit 130' INT TERM
   clean
   [ -n "${1:-}" ] || docker build -q -t "$image" "$here/../../.." > /dev/null
-  docker network create $n > /dev/null
+  docker network create --internal $n > /dev/null # no internet: a wrong address reaches nobody
   app_secret="sa_app_test_$(random 24)"
   pages=https://organizations.test
   backend=https://backend.organizations.test

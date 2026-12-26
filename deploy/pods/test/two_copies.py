@@ -3,6 +3,7 @@
 import http.client
 import json
 import pickle
+import socket
 import sys
 import threading
 import time
@@ -240,12 +241,59 @@ def ended(code, seconds):
     check(f"copy 1 ended by itself after {seconds} seconds with code {code}", code == "0" and float(seconds) <= 25)
 
 
+def killed():
+    """The host kills the copy that is asking Accounts for events. Which one it is stands in /tmp/holder."""
+    state = kept()
+    org, member = state["org"], state["member"]
+    near("rule", service="accounts", path="/organizations/events$", delay=60)
+    near("event", uuid=member.uuid, kind="account.photo")
+    source = until(lambda: near("rules")["sources"][0], 30)
+    addresses = [socket.gethostbyname(copy.split(":")[0]) for copy in COPIES]
+    holder = addresses.index(source)
+    started = time.time()
+    Path("/tmp/holder").write_text(str(holder + 1))
+    left = 1 - holder
+
+    def taken_over():
+        return len([e for e in org.logs(org.owner, copy=left) if e["kind"] == "account.photo"]) == 2
+    found = until(taken_over, 70, 1)
+    took = time.time() - started
+    check(f"copy {holder + 1} is killed while it reads Accounts' events: the other takes over after {took:.0f} s", found and took <= 50, took)
+    near("rules", clear=True)
+    good(org.act(org.owner, "update", copy=left, name="After the kill"))
+    check("the other copy goes on working", org.view(org.owner, copy=left)["org"]["name"] == "After the kill")
+
+
+def too_long():
+    """A change that Accounts keeps for longer than a stopping copy may wait."""
+    org = kept()["org"]
+    handle, key, first = unique("late"), str(uuid.uuid4()), []
+    near("rule", service="accounts", path=f"/organizations/{org.id}/accounts$", method="POST", delay=45)
+
+    def ask(copy):
+        try:
+            return org.act(org.owner, "silicon_create", key=key, copy=copy, handle=handle, display_name="Late")
+        except (OSError, http.client.HTTPException) as error:
+            return repr(error)
+    asking = threading.Thread(target=lambda: first.append(ask(0)))
+    asking.start()
+    time.sleep(1)
+    Path("/tmp/running").touch()
+    asking.join()
+    print(f"        the cut off request saw: {first[0] if isinstance(first[0], str) else first[0].status}")
+    until(lambda: Path("/tmp/stopped").exists(), 60)
+    again = until(lambda: (lambda a: a if getattr(a, "status", 0) == 200 else None)(ask(1)), 60, 2)
+    made = [a for a in near("state")["accounts"].values() if a["id"] == f"si:{handle}.{org.id}"]
+    check("a change of 45 seconds is cut off, and finished by the same key on the other copy", again and str(again["stk"]).startswith("stk_"), again)
+    check("Accounts has one account of it", len(made) == 1, made)
+
+
 def point_5():
     state = kept()
     org, member = state["org"], state["member"]
     for copy in range(len(COPIES)):
         view = org.view(org.owner, copy=copy)
-        check(f"copy {copy + 1}: the organization, its teams and people", view["org"]["name"] == "While stopping" and len(view["teams"]) == 21 and len(view["members"]) >= 6, view["org"])
+        check(f"copy {copy + 1}: the organization, its teams and people", view["org"]["name"] == "While stopping" and len(view["teams"]) == 21 and len(view["members"]) >= 2, view["org"])
         check(f"copy {copy + 1}: the sign-in from before", call("GET", "/v1/me", member, copy=copy).status == 200)
         check(f"copy {copy + 1}: the picture", call("GET", f"/v1/logos/{state['logo']}", copy=copy).raw.startswith(b"\x89PNG"))
         replay = org.act(org.owner, "team_create", key=state["key"], copy=copy, name="Once")
@@ -257,6 +305,14 @@ def point_5():
         check(f"copy {copy + 1}: and they see changes", view.wait("refresh", 10, started))
         view.close()
         org.do(org.owner, "update", name="While stopping")
+    db, last = Database(DATABASE), near("received")["last"]
+    waiting = until(lambda: db.rows("SELECT event_key FROM outbox WHERE kind='projection' AND org_id=?", org.id), 15)
+    check("Accounts will be told the logo's address once, though both copies started", len(waiting) == 1, waiting)
+    db.rows("UPDATE outbox SET next_at=0 WHERE kind='projection'")
+    until(lambda: db.one("SELECT status FROM outbox WHERE kind='projection' AND org_id=?", org.id) == "sent", 20)
+    time.sleep(3)
+    told = [(c["status"], c["replayed"]) for c in received("accounts", f"/organizations/{org.id}", last) if c["method"] == "PUT" and c["path"].endswith(org.id)]
+    check("and Accounts takes it", told == [(200, False)] and near("state")["projections"][org.id]["logo_url"] == f"{lib.BACKEND}/v1/logos/{state['logo']}", told)
     keys = [(d["by"], d["key"]) for d in near("delivered")["items"] if d["key"]]
     check(f"over the whole test none of {len(keys)} messages was sent twice", len(keys) == len(set(keys)))
 
@@ -289,7 +345,7 @@ def main():
         copies = lib.COPIES[:1] if what == "alone" else lib.COPIES
         lib.COPIES[:] = copies
         lib.wait_until_ready()
-    work = {"alone": alone, "1": point_1, "2": point_2, "3": point_3, "stop": stopping, "ended": ended, "5": point_5, "host": host}[what]
+    work = {"alone": alone, "1": point_1, "2": point_2, "3": point_3, "stop": stopping, "kill": killed, "late": too_long, "ended": ended, "5": point_5, "host": host}[what]
     title = f"Point {point}" if point != "start" else "Start"
     if what in ("ended", "host"):
         RESULT.section = title

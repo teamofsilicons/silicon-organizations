@@ -882,10 +882,10 @@ def control(call):
                       **{k: body[k] for k in ("status", "delay", "lose", "method") if k in body}})
         return 200, {}
     if what == "rules":
-        used = [r["used"] for r in RULES]
+        used, sources = [r["used"] for r in RULES], [r.get("source") for r in RULES]
         if body.get("clear"):
             RULES.clear()
-        return 200, {"used": used}
+        return 200, {"used": used, "sources": sources}
     if what == "received":
         return 200, {"calls": [c for c in RECEIVED if c["n"] > body.get("after", 0) and body.get("path", "") in c["path"]
                                and body.get("service", c["service"]) == c["service"]], "last": len(RECEIVED), "now": time.time()}
@@ -969,6 +969,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                              and r.get("method", self.command) == self.command and re.search(r["path"], call["path"])), None)
                 if rule:
                     rule["used"] += 1
+                    rule["source"] = self.client_address[0]
         if rule and rule.get("delay"):
             time.sleep(rule["delay"])
         try:

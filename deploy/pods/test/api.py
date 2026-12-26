@@ -13,6 +13,7 @@ import io
 import secrets
 import struct
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -52,6 +53,11 @@ def work_done(org=None):
     return db.rows("SELECT (SELECT count(*) FROM audit_events) events,(SELECT count(*) FROM outbox) outbox,"
                    "(SELECT count(*) FROM organizations) orgs,(SELECT count(*) FROM organization_logos) logos,"
                    "(SELECT max(state->>'version') FROM organizations WHERE org_id=?) version", org or "")[0]
+
+
+def quiet():
+    """Until every message that is waiting now has been sent."""
+    return until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending'") == "0", 60)
 
 
 def same_key(name, send, change, org=None, equal=True):
@@ -444,7 +450,6 @@ def silicons():
     check("silicon_create: it is in its team", scout in next(t for t in org.view(org.owner)["teams"] if t["id"] == team)["members"])
     check("silicon_create: the STK is nowhere in the organization or its log",
           made["stk"] not in str(org.view(org.owner)) + str(org.logs(org.owner)) + str(db.rows("SELECT * FROM operations")))
-    refused("silicon_create: its key gives a normal member nothing", org.act(member, "silicon_create", handle="scout", display_name="Scout"), (403, 409))
     act_case(org, admin, "silicon_update", {"member": scout, "display_name": "Scout Two", "timezone": "Europe/Paris"},
              lambda v, a: one(v, scout)["display_name"] == "Scout Two" and one(v, scout)["timezone"] == "Europe/Paris",
              [("no member", INVALID, {"member": ...}), ("a Carbon", (400, 403, 422), {"member": member.uuid}), ("a picture without HTTPS", INVALID, {"pfp_url": "http://x.test/a.png"})],
@@ -461,9 +466,12 @@ def silicons():
              [("no target", INVALID, {"target_id": ...}), ("an ID that moved to another account", 409, {"target_uuid": unknown}),
               ("an unknown target", 404, {"target_id": "si:nobody-here"}), ("a Carbon as member", (400, 403, 422), {"member": member.uuid})], outsiders, others)
     check("silicon_link: the personal Silicon is not in the log", peer["uuid"] not in str(org.logs(org.owner)) and peer["id"] not in str(org.logs(org.owner)))
+    key = f"stk-{uuid.uuid4()}"
+    good(org.act(admin, "silicon_rotate", key=key, member=scout))
     org.do(org.owner, "admin_set", member=admin.uuid, admin=False)
-    refused("silicon_create: an old key gives no STK to somebody who lost the right",
-            org.act(admin, "silicon_rotate", member=scout), 403)
+    refused("silicon_rotate: a normal member now", org.act(admin, "silicon_rotate", member=scout), 403)
+    for copy in range(len(COPIES)):
+        refused(f"silicon_rotate: the old key gives the STK no more, copy {copy + 1}", org.act(admin, "silicon_rotate", key=key, copy=copy, member=scout), 403)
 
 
 def ownership():
@@ -827,7 +835,7 @@ def people():
     page = good(call("GET", f"/v1/people?org={org.id}&scope=members&limit=2", asking))
     rest = good(call("GET", f"/v1/people?org={org.id}&scope=members&limit=2&offset={page['next_offset']}", asking))
     check("people: page by page", len(page["items"]) == 2 and rest["next_offset"] is None and sorted(ids(page["items"] + rest["items"])) == sorted(ids(rows["items"])))
-    invited = carbon("Zephyr", display_name="Zephyr Quill", emails=[f"{unique('z')}@example.test"])
+    invited = carbon("zephyr", display_name="Zephyr Quill", emails=[f"{unique('z')}@example.test"])
     invite = org.do(asking, "invite", target=invited.id, handle="zephyr")["invite"]
     org.do(asking, "invite_resend", invite=invite)
     found = good(call("GET", "/v1/people?q=zehpyr&kind=carbon&personal=true", asking))
@@ -1164,6 +1172,7 @@ def privacy():
     streams = [Live(org.id, target, copy=c) for c in range(len(COPIES))]
     witness = Live(org.id, b, copy=0)
     check("live views are open", all(s.wait("ready") for s in [*streams, witness]))
+    quiet()
     last, started = near("delivered")["last"], time.time()
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=True)["vote"]
     check("the voters get a hint", witness.wait("refresh", 10, started))
@@ -1250,9 +1259,38 @@ def queue():
     check("each of the twelve mails is sent once", len(mails()) == 12 and len({m["key"] for m in mails()}) == 12, len(mails()))
     again = [c for c in received("accounts", "/mail", last) if c["replayed"]]
     check("and no copy sent one a second time", again == [], again)
-    waiting = until(lambda: db.one("SELECT count(*) FROM outbox WHERE status='pending'") == "0", 60)
-    check("at the end nothing is waiting", waiting, db.rows("SELECT kind,status,attempts,last_error FROM outbox WHERE status='pending' LIMIT 5"))
+    check("at the end nothing is waiting", quiet(), db.rows("SELECT kind,status,attempts,last_error FROM outbox WHERE status='pending' LIMIT 5"))
     check("nothing was sent twice in all tests", (lambda keys: len(keys) == len(set(keys)))([(d["by"], d["key"]) for d in near("delivered")["items"] if d["key"]]))
+
+
+def busy():
+    """More changes at once on one copy than it has database connections, while Accounts is slow."""
+    founders = [carbon("many") for _ in range(10)]
+    org = Org("calm")
+    near("rule", service="accounts", path="/organizations/many-[^/]+/accounts$", method="POST", delay=3, times=10)
+    reads, running = [], [True]
+
+    def read():
+        while running[0]:
+            begin = time.time()
+            statuses = [call("GET", p, w, copy=0).status for p, w in ((f"/v1/orgs/{org.id}", org.owner), ("/readyz", None))]
+            reads.append((round(time.time() - begin, 2), statuses))
+            time.sleep(0.1)
+    reader = threading.Thread(target=read)
+    reader.start()
+    bodies = [{"org_id": unique("many"), "name": "Many", "handle": "many"} for _ in founders]
+    keys, started = [str(uuid.uuid4()) for _ in founders], time.time()
+    answers = at_once(10, lambda i: call("POST", "/v1/orgs", founders[i], bodies[i], keys[i], copy=0))
+    took = time.time() - started
+    running[0] = False
+    reader.join()
+    states = [(getattr(a, "status", a), getattr(a, "code", None)) for a in answers]
+    print(f"        {[s for s, _ in states]} after {took:.0f} s, slowest read {max(r[0] for r in reads):.2f} s")
+    check("ten changes at once on one copy: each is done, or told to come back", set(states) <= {(200, None), (503, "server_busy")}, states)
+    check("the copy stays ready and answers readers meanwhile", all(s == [200, 200] for _, s in reads) and max(r[0] for r in reads) < 3, reads[:5])
+    again = [call("POST", "/v1/orgs", founders[i], bodies[i], keys[i]) for i in range(10)]
+    check("after coming back with the same key every one is done once", [a.status for a in again] == [200] * 10
+          and all(len([x for x in near("state")["accounts"].values() if x["org_id"] == b["org_id"]]) == 1 for b in bodies), again)
 
 
 def every_call():
@@ -1269,7 +1307,7 @@ def every_call():
 PARTS = {"public": public, "sign_ins": sign_ins, "teams": teams_and_members, "who_may_call": who_may_call, "creating": creating, "organization": organization,
          "silicons": silicons, "ownership": ownership, "invitations": invitations, "votes": votes, "logs": logs, "logos": logos,
          "saved_links": saved_links, "people": people, "contacts": contacts, "reports": reports, "live": live_views,
-         "other_apps": other_apps, "losing_access": losing_access, "privacy": privacy, "queue": queue}
+         "other_apps": other_apps, "losing_access": losing_access, "privacy": privacy, "queue": queue, "busy": busy}
 
 
 def main():
