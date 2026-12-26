@@ -73,7 +73,7 @@ ends_with() { # wanted code, or "not 0", within a minute
   if [ "$1" = 0 ]; then [ "$code" = 0 ]; else [ "$code" != 0 ]; fi
 }
 no_tables() { [ "$(in_tls "SELECT count(*) FROM pg_tables WHERE schemaname='public'")" = 0 ]; }
-says_certificate() { docker logs $n-try 2>&1 | grep -qiE 'certificate|tls|ssl'; }
+says_certificate() { docker logs $n-try 2>&1 | grep -iE 'certificate|tls|ssl' > /dev/null; }
 ready() {
   for _ in $(seq 60); do
     docker exec $n-runner python -c "import urllib.request; urllib.request.urlopen('http://$n-pod-1:8080/readyz', timeout=3)" 2> /dev/null && return 0 || sleep 1
