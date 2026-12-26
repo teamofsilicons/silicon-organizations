@@ -35,11 +35,10 @@ optional:                  # the addresses are not here: a copy without them mus
   - SILICON_ACCOUNTS_URL
 calls: [accounts, contacts, apps, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
-scale: { min: 1, max: 1, cpu_percent: 70 }
-update: stop_first         # one copy is enough to go live, see deploy/pods/README.md
+scale: { min: 1, max: 6, cpu_percent: 70 }
 max_request_mb: 2          # a logo
 max_request_seconds: 60    # a change may wait for Accounts
-stop_seconds: 30           # it takes requests for 5 more seconds, and ends after 23 in any case
+stop_seconds: 30           # live views leave at once, requests are taken for 5 more seconds, and after 23 it ends in any case
 live_connections: true     # event streams, silent for at most 10 seconds
 jobs: []                   # the server times its own work, once for all copies
 data_today: postgres on the server

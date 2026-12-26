@@ -55,9 +55,19 @@ What the server then does by itself, without any request. In `production` this r
 
 To look at the data without any of that, don't run `serve`.
 
-## One copy or two
+## How many copies
 
-The two copies test passes on GitHub since 26 December 2026. `pod.yaml` still asks for one copy, which is enough to go live, and an update stops the old one before it starts the new one. For two, raise `min` and `max` and take out the line `update: stop_first`. From then on the two copies test counts.
+One when it is quiet, and up to 6 when there is much to do (`scale` in [`pod.yaml`](../pod.yaml)). During a release the new version starts first and the old one ends when the new one is ready, so both work on the same database for a while:
+
+1. `migrate` runs while the old copies go on working. So a release may only add to the database. What it no longer needs goes in a later one.
+2. The new copy takes requests as soon as `/readyz` answers 200.
+3. The old copy gets no new requests, then `SIGTERM`. Its live views reconnect to another copy at once, so they need no longer `stop_seconds`. Running requests get up to 23 seconds.
+
+Before a release that changes what is saved, let the version that runs now and the new one work side by side. This is the two copies test, with copy 1 on the older image:
+
+```sh
+bash deploy/pods/two-copies.sh NEW_IMAGE OLD_IMAGE
+```
 
 ## Not checked yet
 
@@ -80,7 +90,7 @@ The settings are in [`.env.example`](../../.env.example) and [`pod.yaml`](../pod
 - **Saved links stay as they are.** A logo is saved with the address from before the backend had its own (`<site>/api/orgs/logos/<id>`), and shown with today's. The version before this one deletes an upload whose link it does not know, so writing the new address into the table would lose pictures while both run. [`links.rs`](../../crates/server/src/links.rs) is the only place that translates.
 - **Accounts keeps its own copy of the logo link.** It is told the new address once for each organization, ten minutes after the first start, when older copies have stopped. An organization whose name or logo is changed by an older copy later than that keeps the old link in Accounts until its next change.
 - **A copy never guesses a live address.** Only `ORGANIZATIONS_ENVIRONMENT=production` uses the live services by itself. The image says `practice`: then `serve` names the first address that is missing or live, and stops. So copied data cannot send real people anything.
-- **One copy makes at most 3 changes at the same time.** It opens `ORGANIZATIONS_DATABASE_CONNECTIONS` connections, 5 by default. One listens for changes, one is always free for short questions, and the other 3 are for changes, which keep theirs while they wait for Accounts. More changes wait up to 20 seconds for their turn and then get `503 server_busy`. If that shows up, raise `ORGANIZATIONS_DATABASE_CONNECTIONS` first (each one more is one more change at a time), or the number of copies. PostgreSQL must allow the connections of all copies together, and twice as many during a release.
+- **One copy makes at most 3 changes at the same time.** It opens `ORGANIZATIONS_DATABASE_CONNECTIONS` connections, 5 by default. One listens for changes, one is always free for short questions, and the other 3 are for changes, which keep theirs while they wait for Accounts. More changes wait up to 20 seconds for their turn and then get `503 server_busy`. If that shows up, raise `ORGANIZATIONS_DATABASE_CONNECTIONS` first (each one more is one more change at a time), or the number of copies. PostgreSQL must allow the connections of all copies together: 30 for 6 copies, and 35 while a release replaces them one by one.
 - **128 open live views and 2 pictures at once are limits of one copy.** They protect its own memory, so ten copies allow ten times as many.
 - **Going back to the version before this one.** It keeps running while and after `migrate` runs, but refuses to *start* on a database with change 7, because it does not know it. Remove its line first: `DELETE FROM _sqlx_migrations WHERE version = 7`. The table it made can stay, and `migrate` adds the line again. Later versions do not have this problem.
 - **The data must move with its key.** Today PostgreSQL runs on the app's own server. Stop the old server before the last copy, and keep `ORGANIZATIONS_SESSION_KEY` the same: saved answers cannot be opened with another one.
