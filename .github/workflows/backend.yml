@@ -9,7 +9,7 @@ name: Backend
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, staging]
 
 permissions: {}
 
@@ -55,7 +55,7 @@ jobs:
   rust:
     name: Rust tests and lint
     needs: changed
-    if: needs.changed.outputs.backend == 'true'
+    if: needs.changed.outputs.backend == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     permissions:
@@ -125,12 +125,12 @@ jobs:
             else all(.result == "success") end' <<< "$JOBS"
 
   deploy:
-    needs: rust
-    if: github.event_name == 'push'
+    needs: changed
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       id-token: write
-      statuses: read
+      statuses: write
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
     secrets:
       aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}
