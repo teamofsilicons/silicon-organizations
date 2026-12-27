@@ -126,7 +126,7 @@ async fn register_types(app: &App) -> ApiResult<()> {
         let response = app
             .http
             .post(format!(
-                "{}/v1/apps/{APP_ID}/types",
+                "{}/apps/{APP_ID}/types",
                 app.config.ting_url.trim_end_matches('/')
             ))
             .bearer_auth(&proof)
@@ -176,7 +176,7 @@ pub async fn enroll(app: &App, uuid: &str, token: &str) -> ApiResult<()> {
     let r = app
         .http
         .post(format!(
-            "{}/v1/subscriptions",
+            "{}/subscriptions",
             app.config.ting_url.trim_end_matches('/')
         ))
         .bearer_auth(proof.proof_token.expose())
@@ -415,7 +415,7 @@ pub(crate) async fn send(
             let r = app
                 .http
                 .post(format!(
-                    "{}/v1/tings",
+                    "{}/tings",
                     app.config.ting_url.trim_end_matches('/')
                 ))
                 .bearer_auth(&proof)

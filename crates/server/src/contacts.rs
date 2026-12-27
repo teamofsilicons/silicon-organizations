@@ -7,11 +7,11 @@ use silicon_accounts_client::IssueUserVerification;
 pub fn routes() -> Router<App> {
     Router::new()
         .route(
-            "/v1/contacts/connection",
+            "/contacts/connection",
             get(connection).post(set_connection),
         )
-        .route("/v1/contacts", get(list).post(save))
-        .route("/v1/contacts/photos/{id}", get(photo))
+        .route("/contacts", get(list).post(save))
+        .route("/contacts/photos/{id}", get(photo))
 }
 
 pub fn origin(input: &str) -> anyhow::Result<reqwest::Url> {
@@ -87,7 +87,6 @@ impl<'a> Book<'a> {
         let mut url = self.app.config.contacts_url.clone();
         url.path_segments_mut()
             .map_err(|_| unavailable())?
-            .extend(["v1"])
             .extend(segments);
         let mut request = self.app.http.request(method, url).query(query).header(
             "Authorization",

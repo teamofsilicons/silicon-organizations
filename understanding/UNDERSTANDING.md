@@ -226,7 +226,7 @@ Each org decides which apps its work accounts can sign into. It's one of three:
 - `Only these apps` - only the apps on the list.
 - `Everywhere except these apps` - every app but the ones on the list.
 
-Apps are picked by their app_id. As an owner or admin types, apps are suggested from Silicon Apps' app search (`GET /v1/apps?q=`), matching app_ids, names, descriptions and tags.
+Apps are picked by their app_id. As an owner or admin types, apps are suggested from Silicon Apps' app search (`GET /apps?q=`), matching app_ids, names, descriptions and tags.
 
 Silicon Accounts and Silicon Organizations are always allowed, whatever the setting, so nobody can be locked out of their account or out of running the org.
 

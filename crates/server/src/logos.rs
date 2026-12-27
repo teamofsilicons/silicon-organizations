@@ -12,8 +12,8 @@ static IMAGE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/v1/logos", post(upload))
-        .route("/v1/logos/{id}", get(show))
+        .route("/logos", post(upload))
+        .route("/logos/{id}", get(show))
 }
 fn problem(status: u16, code: &str, message: &str) -> ApiError {
     DomainError::new(

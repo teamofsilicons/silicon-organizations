@@ -18,10 +18,10 @@ class Forward(http.server.BaseHTTPRequestHandler):
   upstream.request(self.command,self.path,body=body,headers=headers)
   reply=upstream.getresponse();status=reply.status;data=reply.read();mime=reply.getheader('Content-Type','application/json');upstream.close()
   observed={'path':self.path,'status':status,'key':self.headers.get('Idempotency-Key')}
-  if self.path=='/v1/logos':
+  if self.path=='/logos':
    observed['digest']=hashlib.sha256(body).hexdigest()
    if status==200:observed['logo_id']=json.loads(data)['id']
-  if self.path.startswith('/v1/orgs/') and self.path.endswith('/actions'):
+  if self.path.startswith('/orgs/') and self.path.endswith('/actions'):
    observed['fields']=sorted(json.loads(body))
   TRACE.append(observed)
   if self.path in DROP and 200<=status<300:
@@ -46,32 +46,32 @@ try:
  with tempfile.TemporaryDirectory(prefix='orgs-logo-cli-') as tmp:
   tmp=Path(tmp);home=tmp/'personal';home.mkdir();owner=tmp/'owner';owner.mkdir();logo=tmp/'synthetic.png';first=image_bytes(120);logo.write_bytes(first)
   carbon=Browser();signup(carbon,f'{ORG}@example.test')
-  grant=must(carbon.request('/v1/me/short-lived-tokens',{'app_id':'silicon-organizations'}),201)['slt']
+  grant=must(carbon.request('/me/short-lived-tokens',{'app_id':'silicon-organizations'}),201)['slt']
   run(home,['login','--slt','-'],grant)
   args=['orgs','create',ORG,'--name','Logo CLI '+SUFFIX,'--handle','founder','--logo-file',str(logo)]
-  DROP.add('/v1/logos');error=run(home,args,ok=False)
+  DROP.add('/logos');error=run(home,args,ok=False)
   pending=json.loads((home/'.organizations/pending.json').read_text());assert len(pending)==1;parent_key=next(iter(pending.values()))
-  uploaded=[x for x in TRACE if x['path']=='/v1/logos' and x['status']==200][-1]
+  uploaded=[x for x in TRACE if x['path']=='/logos' and x['status']==200][-1]
   assert uploaded['key']!=parent_key
   check('Lost upload response retains parent key and separate stable upload key')
   logo.write_bytes(image_bytes(121));error=run(home,args,ok=False)
-  assert 'idempotency' in error.lower() and not any(x['path']=='/v1/orgs' for x in TRACE)
+  assert 'idempotency' in error.lower() and not any(x['path']=='/orgs' for x in TRACE)
   check('Changed file under the pending operation is rejected before organization creation')
   logo.write_bytes(first);created=run(home,args);work=created['work_account'];logo_url=created['org']['logo_url'];id=logo_url.rsplit('/',1)[-1]
   assert id==uploaded['logo_id'];assert json.loads((home/'.organizations/pending.json').read_text())=={}
   again=run(home,args,key=parent_key);assert again['work_account']['uuid']==work['uuid'] and again['org']['logo_url']==logo_url
-  with urllib.request.urlopen('http://localhost:8660/v1/logos/'+id) as response:assert response.headers['Content-Type']=='image/png' and response.read().startswith(b'\x89PNG')
+  with urllib.request.urlopen('http://localhost:8660/logos/'+id) as response:assert response.headers['Content-Type']=='image/png' and response.read().startswith(b'\x89PNG')
   check('CLI create resumes the same uploaded logo and explicit-key replay returns the same work account')
-  grant=must(carbon.request('/v1/me/short-lived-tokens',{'app_id':'silicon-organizations','account_uuid':work['uuid']}),201)['slt'];run(owner,['login','--slt','-'],grant)
+  grant=must(carbon.request('/me/short-lived-tokens',{'app_id':'silicon-organizations','account_uuid':work['uuid']}),201)['slt'];run(owner,['login','--slt','-'],grant)
   logo.write_bytes(image_bytes(180));args=['orgs','update',ORG,'--name','Logo CLI updated '+SUFFIX,'--logo-file',str(logo)]
-  DROP.add(f'/v1/orgs/{ORG}/actions');run(owner,args,ok=False)
+  DROP.add(f'/orgs/{ORG}/actions');run(owner,args,ok=False)
   before=run(owner,['orgs','show',ORG]);updated_url=before['org']['logo_url'];assert updated_url!=logo_url
   recovered=run(owner,args);after=run(owner,['orgs','show',ORG]);assert after['org']['logo_url']==updated_url
-  upload_ids=[x['logo_id'] for x in TRACE if x['path']=='/v1/logos' and x['status']==200];assert upload_ids[-1]==upload_ids[-2]
+  upload_ids=[x['logo_id'] for x in TRACE if x['path']=='/logos' and x['status']==200];assert upload_ids[-1]==upload_ids[-2]
   check('Lost parent update response recovers without replacing its logo or duplicating the action')
   run(owner,['orgs','update',ORG,'--name','Logo retained '+SUFFIX])
   retained=run(owner,['orgs','show',ORG]);assert retained['org']['logo_url']==updated_url and retained['org']['name']=='Logo retained '+SUFFIX
-  last_action=[x for x in TRACE if x['path']==f'/v1/orgs/{ORG}/actions'][-1]
+  last_action=[x for x in TRACE if x['path']==f'/orgs/{ORG}/actions'][-1]
   assert 'logo_url' not in last_action['fields'] and 'logo_id' not in last_action['fields']
   check('Name-only CLI updates omit both logo fields and retain the uploaded logo')
   before_requests=len(TRACE);bad=tmp/'private-file-name.svg';bad.write_text('<svg>private-test-contents</svg>')

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/v1/people", get(suggestions))
-        .route("/v1/people/resolve", get(resolve))
+        .route("/people", get(suggestions))
+        .route("/people/resolve", get(resolve))
 }
 
 pub fn check_selection(body: &Value, uuid: &str) -> ApiResult<()> {
@@ -112,7 +112,7 @@ impl Person {
             .as_str()
             .and_then(|x| uuid::Uuid::parse_str(x).ok())
         {
-            self.pfp_url = Some(format!("/v1/contacts/photos/{photo}"));
+            self.pfp_url = Some(format!("/contacts/photos/{photo}"));
         }
     }
     pub fn from_contact(row: &Value) -> ApiResult<Self> {
@@ -440,7 +440,7 @@ mod tests {
         assert!(matches("alex", &p));
         assert_eq!(
             p.pfp_url.as_deref(),
-            Some("/v1/contacts/photos/00000000-0000-4000-8000-000000000001")
+            Some("/contacts/photos/00000000-0000-4000-8000-000000000001")
         );
         assert_eq!(
             p.account_pfp_url.as_deref(),

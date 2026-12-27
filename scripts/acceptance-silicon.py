@@ -26,14 +26,14 @@ def must(r,status=200):
 def check(text):RESULTS.append(text);print('PASS '+text,flush=True)
 def signup(b,email):
  verifier=secrets.token_urlsafe(48)
- f=must(b.request('/v1/flows',{'app_id':'silicon-accounts','redirect_uri':SITE+'/','state':secrets.token_urlsafe(20),'code_challenge':base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='),'code_challenge_method':'S256','timezone':'UTC','prompt':'login'}),201)['flow'];fid=f['id']
- must(b.request(f'/v1/flows/{fid}/email',{'email':email}))
+ f=must(b.request('/flows',{'app_id':'silicon-accounts','redirect_uri':SITE+'/','state':secrets.token_urlsafe(20),'code_challenge':base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='),'code_challenge_method':'S256','timezone':'UTC','prompt':'login'}),201)['flow'];fid=f['id']
+ must(b.request(f'/flows/{fid}/email',{'email':email}))
  with urllib.request.urlopen('http://localhost:8652/_messages/wait?'+urllib.parse.urlencode({'to':email,'timeout_ms':10000}),timeout=15) as r:code=json.loads(r.read())['code']
- f=must(b.request(f'/v1/flows/{fid}/verify',{'code':code}))['flow'];assert f['step']=='signup'
- must(b.request(f'/v1/flows/{fid}/signup',{'display_name':'Silicon acceptance custodian','dob':'1990-05-01'}))
- return must(b.request('/v1/me'))
-def login_silicon(account,stk):return must(public.request('/v1/silicons/login',{'id':account['id'],'stk':stk}))
-def slt(token,target=None):return must(public.request('/v1/me/short-lived-tokens',{'app_id':'silicon-organizations',**({'account_uuid':target} if target else {})},bearer=token),201)['slt']
+ f=must(b.request(f'/flows/{fid}/verify',{'code':code}))['flow'];assert f['step']=='signup'
+ must(b.request(f'/flows/{fid}/signup',{'display_name':'Silicon acceptance custodian','dob':'1990-05-01'}))
+ return must(b.request('/me'))
+def login_silicon(account,stk):return must(public.request('/silicons/login',{'id':account['id'],'stk':stk}))
+def slt(token,target=None):return must(public.request('/me/short-lived-tokens',{'app_id':'silicon-organizations',**({'account_uuid':target} if target else {})},bearer=token),201)['slt']
 def cli(home,args,secret=None,expected=0,key=None):
  command=[str(ROOT/'target/debug/silicon-organizations'),'--organizations-backend-url',ORGAPI,'--home',str(home),'--json']
  if key:command+=['--idempotency-key',key]
@@ -41,10 +41,10 @@ def cli(home,args,secret=None,expected=0,key=None):
  assert result.returncode==expected,('CLI status',result.returncode,'expected',expected,'command',args[:2],'error',result.stderr[:350])
  return json.loads(result.stdout) if result.returncode==0 else None
 public=Browser();carbon=Browser();custodian=signup(carbon,f'qasil-{SUFFIX}@example.test')
-created=must(public.request('/v1/silicons',{'id':'si:qasil-founder-'+SUFFIX,'display_name':'Silicon org founder','custodian':custodian['id'],'timezone':'UTC'},key=ORG+'-selfcreate'),201)
-assert public.request('/v1/silicons/login',{'id':created['silicon']['id'],'stk':created['stk']})[0]==403
-must(carbon.request('/v1/me/custodian-requests/'+created['request']['id']+'/accept',{},key=ORG+'-custody'),204)
-founder=login_silicon(created['silicon'],created['stk']);founder_account=must(public.request('/v1/me',bearer=founder['access_token']))
+created=must(public.request('/silicons',{'id':'si:qasil-founder-'+SUFFIX,'display_name':'Silicon org founder','custodian':custodian['id'],'timezone':'UTC'},key=ORG+'-selfcreate'),201)
+assert public.request('/silicons/login',{'id':created['silicon']['id'],'stk':created['stk']})[0]==403
+must(carbon.request('/me/custodian-requests/'+created['request']['id']+'/accept',{},key=ORG+'-custody'),204)
+founder=login_silicon(created['silicon'],created['stk']);founder_account=must(public.request('/me',bearer=founder['access_token']))
 assert founder_account['custodian']['uuid']==custodian['uuid'] and not founder_account.get('org')
 check('Personal Silicon self-creation requires explicit Carbon custody acceptance before sign-in')
 with tempfile.TemporaryDirectory(prefix='orgs-silicon-acceptance-') as temp:
@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='orgs-silicon-acceptance-') as temp:
  created_org=cli(home,['orgs','create',ORG,'--name','Silicon acceptance '+SUFFIX,'--handle','founder'],key=ORG+'-create')
  work=created_org['work_account'];assert work['uuid']!=founder_account['uuid'] and work['kind']=='silicon'
  assert created_org['org']['members'][work['uuid']]['owner'] is True
- own=must(public.request('/v1/me/linked-accounts/switch',{'account_uuid':work['uuid']},bearer=founder['access_token']))
+ own=must(public.request('/me/linked-accounts/switch',{'account_uuid':work['uuid']},bearer=founder['access_token']))
  assert own['account']['org_custodian']['org_id']==ORG and own['account'].get('custodian') is None
  check('Official Organizations CLI creates an org from a personal Silicon and a distinct linked org-custodied owner')
  cli(home,['orgs','show',ORG],expected=1)
@@ -62,24 +62,24 @@ with tempfile.TemporaryDirectory(prefix='orgs-silicon-acceptance-') as temp:
  snapshot=cli(ownerhome,['orgs','show',ORG]);assert snapshot['capabilities']['owner'] is True
  check('Personal-to-linked-work SLT signs the owner into Organizations; personal identity cannot administer directly')
  org_silicon=cli(ownerhome,['silicons','create',ORG,'worker','--name','Linked worker'],key=ORG+'-worker')['account']
- personal=must(carbon.request('/v1/me/silicons',{'id':'si:qasil-target-'+SUFFIX,'display_name':'Personal link target','timezone':'UTC'},key=ORG+'-personal-target'),201)
+ personal=must(carbon.request('/me/silicons',{'id':'si:qasil-target-'+SUFFIX,'display_name':'Personal link target','timezone':'UTC'},key=ORG+'-personal-target'),201)
  target=personal['silicon'];target_tokens=login_silicon(target,personal['stk'])
  requested=cli(ownerhome,['silicons','link',ORG,org_silicon['uuid'],target['id']],key=ORG+'-link')
  request=requested['request_id']
- assert public.request('/v1/me/short-lived-tokens',{'app_id':'silicon-organizations','account_uuid':org_silicon['uuid']},bearer=target_tokens['access_token'])[0]==403
- assert public.request('/v1/me/linked-accounts/requests/'+request+'/accept',{},bearer=own['tokens']['access_token'])[0]==403
- pending=must(carbon.request('/v1/me/linked-accounts/requests'));assert any(i['id']==request for i in pending['items'])
- must(carbon.request('/v1/me/linked-accounts/requests/'+request+'/accept',{}))
+ assert public.request('/me/short-lived-tokens',{'app_id':'silicon-organizations','account_uuid':org_silicon['uuid']},bearer=target_tokens['access_token'])[0]==403
+ assert public.request('/me/linked-accounts/requests/'+request+'/accept',{},bearer=own['tokens']['access_token'])[0]==403
+ pending=must(carbon.request('/me/linked-accounts/requests'));assert any(i['id']==request for i in pending['items'])
+ must(carbon.request('/me/linked-accounts/requests/'+request+'/accept',{}))
  cli(targethome,['login','--slt','-'],slt(target_tokens['access_token'],org_silicon['uuid']))
  assert cli(targethome,['whoami'])['account']['uuid']==org_silicon['uuid']
  check('Org Silicon link request grants nothing until current personal custodian accepts; linked-target SLT then signs in correctly')
  # Exercise the alternative recipient authority: the personal Silicon itself.
  org_other=cli(ownerhome,['silicons','create',ORG,'self-approved','--name','Self approved worker'],key=ORG+'-other')['account']
  direct=cli(ownerhome,['silicons','link',ORG,org_other['uuid'],target['id']],key=ORG+'-self-link')['request_id']
- must(public.request('/v1/me/linked-accounts/requests/'+direct+'/accept',{},bearer=target_tokens['access_token']))
+ must(public.request('/me/linked-accounts/requests/'+direct+'/accept',{},bearer=target_tokens['access_token']))
  cli(targethome,['login','--slt','-'],slt(target_tokens['access_token'],org_other['uuid']))
  assert cli(targethome,['whoami'])['account']['uuid']==org_other['uuid']
- group=must(public.request('/v1/me/linked-accounts',bearer=target_tokens['access_token']));assert group['main_uuid']==target['uuid'] and len(group['accounts'])==3
+ group=must(public.request('/me/linked-accounts',bearer=target_tokens['access_token']));assert group['main_uuid']==target['uuid'] and len(group['accounts'])==3
  check('Personal Silicon may also approve its own link; several work identities retain one personal main')
  visible=cli(ownerhome,['orgs','show',ORG]);logs=cli(ownerhome,['logs',ORG]);serialized=json.dumps([visible,logs])
  assert target['uuid'] not in serialized and target['id'] not in serialized and founder_account['uuid'] not in serialized

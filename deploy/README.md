@@ -11,7 +11,7 @@ Everything that puts the Organizations backend on its AWS server, and the packag
 1. `production-package.yml` builds the API for the server from one commit. `package.py` puts it in one archive with Caddy and writes its SHA-256.
 2. A person uploads the archive to the private bucket and runs `install.py` on the server.
 3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, brings the database up to date with `organizations-api migrate`, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
-4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/v1/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
+4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
 
 | File | What it does |
 | --- | --- |
@@ -37,7 +37,7 @@ The rest of this page has the details.
 
 Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
-Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
+Shared app-session integration is live as of November 16, 2026, at `/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
 
 ## Service configuration
 
@@ -49,7 +49,7 @@ Required runtime settings are documented in `.env.example`. Apply the additive A
 
 | Address | Serves | Runs on |
 | --- | --- | --- |
-| `backend.organizations.teamofsilicons.com` | `/v1/*`, `/healthz`, `/readyz` | AWS |
+| `backend.organizations.teamofsilicons.com` | `/*`, `/healthz`, `/readyz` | AWS |
 | `organizations.teamofsilicons.com` | the site | Vercel |
 
 AWS serves no pages, and the site answers no API calls. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.
@@ -73,7 +73,7 @@ Old three-part types remain in Ting's history. Their type-specific preference ru
 
 Do not re-key an old pending send after an uncertain outcome. Its original key remains unchanged; if Ting or the Accounts relay reports an idempotency conflict against the changed wire type, the job stays pending for receipt reconciliation rather than sending a duplicate. Inspect sent history and the outbox before resolving these cases. No schema/data reset is required for the Organizations database.
 
-Pages open live updates on the backend itself. Forward `/v1/orgs/*/events` as an unbuffered stream and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
+Pages open live updates on the backend itself. Forward `/orgs/*/events` as an unbuffered stream and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
 
 ## CLI archives
 

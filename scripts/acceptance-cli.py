@@ -43,7 +43,7 @@ def check(name, condition=True):
 def sign_in(account_token, label):
     target = m.DEV / ("cli-acceptance-" + label)
     target.mkdir(exist_ok=True)
-    slt = m.ok(m.A, "/v1/me/short-lived-tokens", {"app_id": m.APP}, account_token)
+    slt = m.ok(m.A, "/me/short-lived-tokens", {"app_id": m.APP}, account_token)
     result = subprocess.run([*cli, "--home", str(target), "login", "--slt", "-"], input=slt["slt"], text=True, capture_output=True)
     assert result.returncode == 0, "CLI login failed"
     return target
@@ -99,9 +99,9 @@ def main():
     rotated = run("silicons", "rotate", org, member)
     new_stk = rotated.get("stk") or rotated.get("account", {}).get("stk")
     assert new_stk and old_stk != new_stk
-    status, _ = m.request(m.A, "/v1/silicons/login", {"id": f"si:cli-bot-new.{org}", "stk": old_stk})
+    status, _ = m.request(m.A, "/silicons/login", {"id": f"si:cli-bot-new.{org}", "stk": old_stk})
     check("CLI STK rotation invalidates old STK", status == 401)
-    direct = m.ok(m.A, "/v1/silicons/login", {"id": f"si:cli-bot-new.{org}", "stk": new_stk})
+    direct = m.ok(m.A, "/silicons/login", {"id": f"si:cli-bot-new.{org}", "stk": new_stk})
     bh = sign_in(direct["access_token"], "created-bot")
     check("CLI created Silicon uses renamed identity and updated profile", run("whoami", selected=bh)["account"]["display_name"] == "CLI Bot Updated")
     run("silicons", "create", org, "cli-bot", "--name", "Reserved handle", deny=True)

@@ -249,22 +249,22 @@ def once(call, scope, key, asked, run):
 
 def accounts(call):
     method, path, body, key = call["method"], call["path"], call["body"], call["key"]
-    if (method, path) == ("GET", "/v1/userinfo"):
+    if (method, path) == ("GET", "/userinfo"):
         account, family = verify_access(bearer(call))
         member = f"{family['app']}:{account['uuid']}"
         return 200, {**summary(account), "sub": account["uuid"], "membership_id": member, "name": account["display_name"],
                      "picture": account["pfp_url"], "version": 1}
     app = app_of(call)
-    if path.startswith("/v1/oauth/"):
+    if path.startswith("/oauth/"):
         return oauth(call, app)
-    if path == "/v1/proofs/user-verification":
+    if path == "/proofs/user-verification":
         account, family = verify_access(text(body, "subject_token"))
         if family["app"] != app:
             raise Refused(403, "subject_token_wrong_app")
         return 201, once(call, f"{app}:user-proof", key, body, lambda: issue_proof(app, body, account))
-    if path == "/v1/proofs/app-verification":
+    if path == "/proofs/app-verification":
         return 201, once(call, f"{app}:app-proof", key, body, lambda: issue_proof(app, body))
-    found = re.fullmatch(r"/v1/accounts/(by-id/)?([^/]+)", path)
+    found = re.fullmatch(r"/accounts/(by-id/)?([^/]+)", path)
     if found:
         account = find(found[2]) if found[1] else ACCOUNTS.get(found[2])
         if not account:
@@ -273,24 +273,24 @@ def accounts(call):
         if account["status"] == "deleted":
             shown.update(id=None, display_name="", pfp_url="")
         return 200, shown
-    found = re.fullmatch(r"/v1/apps/([^/]+)(/users/([^/]+))?", path)
+    found = re.fullmatch(r"/apps/([^/]+)(/users/([^/]+))?", path)
     if found:
         if found[1] != app:
             raise Refused(403, "app_forbidden")
         if not found[2]:
             return 200, {"app_id": app, "name": app, "status": "active"}
         raise Refused(404, "user_not_found")
-    if not path.startswith("/v1/internal/organizations/"):
+    if not path.startswith("/internal/organizations/"):
         raise Refused(404, "not_found")
     if app != ORGANIZATIONS:
         raise Refused(403, "organizations_service_required", "Only Silicon Organizations may use this bridge.")
-    return bridge(call, path.removeprefix("/v1/internal/organizations/").split("/"))
+    return bridge(call, path.removeprefix("/internal/organizations/").split("/"))
 
 
 def oauth(call, app):
     form = call["body"]
     path, token = call["path"], form.get("token", "")
-    if path == "/v1/oauth/introspect":
+    if path == "/oauth/introspect":
         try:
             account, family = verify_access(token, app)
         except Refused:
@@ -300,12 +300,12 @@ def oauth(call, app):
         return 200, {"active": True, "token_type": "access_token", "sub": account["uuid"], "aud": app, "client_id": app,
                      "exp": int(ACCESS[token]["until"]), "kind": account["kind"], "id": account["id"],
                      "membership_id": f"{app}:{account['uuid']}", "scope": "profile email"}
-    if path == "/v1/oauth/revoke":
+    if path == "/oauth/revoke":
         known = ACCESS.get(token) or REFRESH.get(token)
         if known and known["family"]["app"] == app:
             known["family"]["ended"] = "signed_out"
         return 200, {}
-    if path != "/v1/oauth/token":
+    if path != "/oauth/token":
         raise Refused(404, "not_found")
 
     def grant():
@@ -651,16 +651,16 @@ def ting(call):
     method, path, body = call["method"], call["path"], call["body"]
     if method != "POST":
         raise Refused(404, "not_found")
-    if path == "/v1/subscriptions":
+    if path == "/subscriptions":
         proof = check_proof(bearer(call), "user_verification", "ting", "subscriptions.register")
         if body.get("app_id") != proof["issuer"] or body.get("for") != proof["user"]:
             raise Refused(403, "permission_denied", "The proof is for another app or account.")
         GRANTS.add((proof["issuer"], proof["user"]))
         return 201, {"id": "sub_" + secrets.token_hex(6), "app_id": body["app_id"], "for": body["for"], "active": True}
-    if path == "/v1/tings":
+    if path == "/tings":
         status, answer, call["replayed"] = send_ting(check_proof(bearer(call), "app_verification", "ting", "tings.send"), body)
         return status, answer
-    found = re.fullmatch(r"/v1/apps/([^/]+)/types", path)
+    found = re.fullmatch(r"/apps/([^/]+)/types", path)
     if found:
         proof = check_proof(bearer(call), "app_verification", "ting", "types.manage")
         if set(body) != {"type", "description", "schema"} or not isinstance(body["schema"], dict):
@@ -778,17 +778,17 @@ def contacts(call):
     scope = "contacts.write" if method == "POST" else "contacts.read"
     owner = check_proof(token, "user_verification", "silicon-contacts", scope)["user"]
     book = BOOKS.setdefault(owner, {})
-    if (method, path) == ("GET", "/v1/me"):
+    if (method, path) == ("GET", "/me"):
         return 200, {"account": summary(ACCOUNTS[owner])}
-    if (method, path) == ("GET", "/v1/lookup"):
+    if (method, path) == ("GET", "/lookup"):
         return 200, summary(person(query.get("q", "")))
-    if (method, path) == ("GET", "/v1/contacts"):
+    if (method, path) == ("GET", "/contacts"):
         limit, offset = int(query.get("limit", 50)), int(query.get("offset", 0))
         if not 1 <= limit <= 200:
             raise Refused(422, "invalid_limit")
         rows = sorted(book.values(), key=lambda c: (c["name"].lower(), c["uuid"]))
         return 200, {"items": rows[offset:offset + limit], "total": len(rows), "offset": offset, "limit": limit}
-    if (method, path) == ("POST", "/v1/contacts"):
+    if (method, path) == ("POST", "/contacts"):
         fields = {"id", "name", "note", "photo_id", "phone", "email", "birthday_month", "birthday_day", "birthday_year", "trust"}
         if set(body) - fields:
             raise Refused(422, "unknown_field")
@@ -800,13 +800,13 @@ def contacts(call):
         if body.get("photo_id") and PHOTOS.get(body["photo_id"], {}).get("owner") != owner:
             raise Refused(422, "invalid_photo")
         return 200, save_contact(owner, peer, body)
-    found = re.fullmatch(r"/v1/contacts/([^/]+)", path)
+    found = re.fullmatch(r"/contacts/([^/]+)", path)
     if found and method == "GET":
         saved = book.get(person(found[1])["uuid"])
         if not saved:
             raise Refused(404, "contact_not_found", "This account is not in your contacts.")
         return 200, saved
-    found = re.fullmatch(r"/v1/photos/([^/]+)", path)
+    found = re.fullmatch(r"/photos/([^/]+)", path)
     if found and method == "GET":
         photo = PHOTOS.get(found[1])
         if not photo or photo["owner"] != owner:
@@ -832,7 +832,7 @@ def save_contact(owner, peer, given):
 
 
 def catalog(call):
-    if (call["method"], call["path"]) != ("GET", "/v1/apps"):
+    if (call["method"], call["path"]) != ("GET", "/apps"):
         raise Refused(404, "not_found")
     asked = call["query"].get("q", "").lower()
     listed = [{"app_id": a, "name": a.replace("-", " ").title()} for a in sorted(APPS)]
@@ -911,7 +911,7 @@ def bearer(call):
 
 
 def app_of(call):
-    wrong = OAuthRefused if call["path"].startswith("/v1/oauth/") else Refused
+    wrong = OAuthRefused if call["path"].startswith("/oauth/") else Refused
     scheme, _, given = call["authorization"].partition(" ")
     try:
         app, _, secret = base64.b64decode(given).decode().partition(":")
@@ -960,7 +960,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         call = {"service": service, "method": self.command, "path": urllib.parse.unquote(address.path),
                 "query": dict(urllib.parse.parse_qsl(address.query)), "key": self.headers.get("Idempotency-Key"),
                 "authorization": self.headers.get("Authorization") or "", "body": {}, "replayed": False}
-        if service == "ting" and call["path"] == "/v1/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+        if service == "ting" and call["path"] == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self.upgrade()
         rule = None
         if service != "control":

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   try {
     const token = await accessToken();
     if (token) {
-      const response = await fetch(`${organizationsBackend()}/v1/auth/logout`, {
+      const response = await fetch(`${organizationsBackend()}/auth/logout`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,

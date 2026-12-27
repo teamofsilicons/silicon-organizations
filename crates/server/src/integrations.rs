@@ -3,7 +3,7 @@
 //! authority here. Public Organizations routes retain their own audience.
 use super::*;
 
-const ROOT: &str = "/v1/integrations/{app}";
+const ROOT: &str = "/integrations/{app}";
 
 pub fn routes() -> Router<App> {
     Router::new()

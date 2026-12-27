@@ -12,7 +12,7 @@ pub fn logo_id<'a>(app: &App, url: &'a str) -> Option<&'a str> {
 }
 /// Where an uploaded logo is loaded from.
 pub fn logo(app: &App, id: &str) -> String {
-    format!("{}/v1/logos/{id}", app.config.backend_url)
+    format!("{}/logos/{id}", app.config.backend_url)
 }
 /// How the database keeps that link, from when pages and backend shared one address.
 pub fn saved_logo(app: &App, id: &str) -> String {
@@ -22,7 +22,7 @@ pub fn saved_logo(app: &App, id: &str) -> String {
 fn photo(app: &App, url: &str) -> Option<String> {
     let pages = app.config.accounts_pages.get()?;
     let id = url.strip_prefix(pages)?.strip_prefix("/v1/photos/")?;
-    Some(format!("{}/v1/photos/{id}", app.config.accounts_url))
+    Some(format!("{}/photos/{id}", app.config.accounts_url))
 }
 /// Every saved organization is read through this.
 pub fn open(app: &App, saved: Value) -> ApiResult<Organization> {

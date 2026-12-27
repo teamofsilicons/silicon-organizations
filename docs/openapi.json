@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://backend.organizations.teamofsilicons.com/v1"
+      "url": "https://backend.organizations.teamofsilicons.com"
     }
   ],
   "externalDocs": {
