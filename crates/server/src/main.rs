@@ -5,8 +5,8 @@ use aes_gcm::{
 use axum::{
     Json, Router,
     extract::{MatchedPath, Path, Query, Request, State},
-    middleware::Next,
     http::{HeaderMap, StatusCode},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -16,7 +16,16 @@ use sha2::{Digest, Sha256};
 use silicon_accounts_client::AccountsClient;
 use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
-use std::{collections::BTreeMap, fs, process::Command, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
+use std::{
+    collections::BTreeMap,
+    fs,
+    process::Command,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 mod api;
 mod contacts;
 mod integrations;
@@ -503,10 +512,17 @@ static REQUESTS_BY_ENDPOINT: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::
 
 async fn count_requests(request: Request, next: Next) -> Response {
     STARTED.get_or_init(Instant::now);
-    let endpoint = request.extensions().get::<MatchedPath>().map(|matched| matched.as_str().to_owned()).unwrap_or_else(|| "<unmatched>".to_owned());
+    let endpoint = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| matched.as_str().to_owned())
+        .unwrap_or_else(|| "<unmatched>".to_owned());
     if !matches!(endpoint.as_str(), "/health" | "/healthz" | "/readyz") {
         REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut by_endpoint) = REQUESTS_BY_ENDPOINT.get_or_init(|| Mutex::new(BTreeMap::new())).lock() {
+        if let Ok(mut by_endpoint) = REQUESTS_BY_ENDPOINT
+            .get_or_init(|| Mutex::new(BTreeMap::new()))
+            .lock()
+        {
             *by_endpoint.entry(endpoint).or_default() += 1;
         }
     }
@@ -518,7 +534,11 @@ async fn health() -> Json<Value> {
 }
 
 fn health_snapshot() -> Value {
-    let by_endpoint = REQUESTS_BY_ENDPOINT.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map(|values| values.clone()).unwrap_or_default();
+    let by_endpoint = REQUESTS_BY_ENDPOINT
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .map(|values| values.clone())
+        .unwrap_or_default();
     let (memory_used, memory_total) = memory();
     let (storage_used, storage_total) = storage();
     json!({
@@ -533,17 +553,48 @@ fn health_snapshot() -> Value {
 }
 
 fn memory() -> (Option<u64>, Option<u64>) {
-    let used = fs::read_to_string("/proc/self/status").ok().and_then(|status| status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb * 1024)));
-    let total = fs::read_to_string("/proc/meminfo").ok().and_then(|info| info.lines().find_map(|line| line.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb * 1024)));
+    let used = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status.lines().find_map(|line| {
+                line.strip_prefix("VmRSS:")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+                    .map(|kb| kb * 1024)
+            })
+        });
+    let total = fs::read_to_string("/proc/meminfo").ok().and_then(|info| {
+        info.lines().find_map(|line| {
+            line.strip_prefix("MemTotal:")?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+                .map(|kb| kb * 1024)
+        })
+    });
     (used, total)
 }
 
 fn storage() -> (Option<u64>, Option<u64>) {
-    let Ok(output) = Command::new("df").args(["-kP", "/"]).output() else { return (None, None) };
-    let Some(line) = String::from_utf8_lossy(&output.stdout).lines().nth(1) else { return (None, None) };
+    let Ok(output) = Command::new("df").args(["-kP", "/"]).output() else {
+        return (None, None);
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some(line) = stdout.lines().nth(1) else {
+        return (None, None);
+    };
     let mut fields = line.split_whitespace();
-    let total = fields.nth(1).and_then(|value| value.parse::<u64>().ok()).map(|kb| kb * 1024);
-    let used = fields.next().and_then(|value| value.parse::<u64>().ok()).map(|kb| kb * 1024);
+    let total = fields
+        .nth(1)
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|kb| kb * 1024);
+    let used = fields
+        .next()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|kb| kb * 1024);
     (used, total)
 }
 
