@@ -7,11 +7,11 @@ use silicon_accounts_client::IssueUserVerification;
 pub fn routes() -> Router<App> {
     Router::new()
         .route(
-            "/contacts/connection",
+            "/v1/contacts/connection",
             get(connection).post(set_connection),
         )
-        .route("/contacts", get(list).post(save))
-        .route("/contacts/photos/{id}", get(photo))
+        .route("/v1/contacts", get(list).post(save))
+        .route("/v1/contacts/photos/{id}", get(photo))
 }
 
 pub fn origin(input: &str) -> anyhow::Result<reqwest::Url> {

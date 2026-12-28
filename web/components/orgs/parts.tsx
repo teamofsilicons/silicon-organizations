@@ -151,7 +151,7 @@ export function AccountAvatar({
       size={size}
       name={person.display_name || person.id || "Account"}
       src={
-        photo?.startsWith("/contacts/photos/")
+        photo?.startsWith("/v1/contacts/photos/")
           ? photo.replace("/", "/api/orgs/")
           : photo
       }

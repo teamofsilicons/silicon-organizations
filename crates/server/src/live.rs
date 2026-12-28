@@ -16,8 +16,8 @@ type Sender = mpsc::Sender<std::result::Result<SseEvent, Infallible>>;
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/orgs/{org}/events", get(events))
-        .route("/orgs/{org}/events/tickets", post(ticket))
+        .route("/v1/orgs/{org}/events", get(events))
+        .route("/v1/orgs/{org}/events/tickets", post(ticket))
 }
 
 /// PostgreSQL delivers this only when the surrounding mutation commits.
@@ -95,7 +95,7 @@ async fn ticket(
     .execute(&app.db)
     .await?;
     let url = format!(
-        "{}/orgs/{org}/events?ticket={ticket}",
+        "{}/v1/orgs/{org}/events?ticket={ticket}",
         app.config.backend_url
     );
     Ok((

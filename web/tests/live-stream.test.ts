@@ -94,7 +94,7 @@ test("a page asks its own site for the address, then listens to the backend", as
   t.after(() => Object.assign(globalThis, real));
   const asked: string[] = [], listened: string[] = [];
   let status = 503;
-  const url = "https://backend.orgs.example/orgs/example/events?ticket=once";
+  const url = "https://backend.orgs.example/v1/orgs/example/events?ticket=once";
   Object.assign(globalThis, {
     fetch: async (path: string, init: RequestInit) => {
       asked.push(`${init.method} ${path}`);

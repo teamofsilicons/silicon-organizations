@@ -11,7 +11,7 @@ from api import png, upload
 from lib import BACKEND, DATABASE, PAGES, RESULT, Database, Live, Org, call, check, good, near, saved, unique, until
 
 STATE, COUNTS = Path("/tmp/state"), Path("/tmp/counts.json")
-OLD_LINK, NEW_LINK = f"{PAGES}/api/orgs/logos/", f"{BACKEND}/logos/"
+OLD_LINK, NEW_LINK = f"{PAGES}/api/orgs/v1/logos/", f"{BACKEND}/v1/logos/"
 
 
 def kept():
@@ -25,13 +25,13 @@ def keep(**values):
 def logo_is(org, logo, link):
     """Shown with this version's address, saved with the old one, and the picture is there."""
     shown, table = org.view(org.owner)["org"]["logo_url"], saved(Database(DATABASE), org.id)["logo_url"]
-    picture = call("GET", f"/logos/{logo}")
+    picture = call("GET", f"/v1/logos/{logo}")
     check("the logo: its link and its picture", shown == link + logo and table == OLD_LINK + logo and picture.raw.startswith(b"\x89PNG"), (shown, table, picture.status))
 
 
 def new_logo(org, size):
     logo = good(upload(org.owner, png(size, size)))["id"]
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_id": logo}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": logo}))
     return logo
 
 
@@ -50,8 +50,8 @@ def new():
     state = kept()
     org = state["org"]
     logo_is(org, state["logo"], NEW_LINK)
-    check("the sign-in from before counts", call("GET", "/me", state["member"]).status == 200)
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": "By the new one"}))
+    check("the sign-in from before counts", call("GET", "/v1/me", state["member"]).status == 200)
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": "By the new one"}))
     logo_is(org, state["logo"], NEW_LINK)
     logo = new_logo(org, 51)
     logo_is(org, logo, NEW_LINK)
@@ -61,7 +61,7 @@ def new():
     # These messages have to wait until the old version runs again.
     last = near("delivered")["last"]
     near("rule", service="accounts", path="/mail$", status=503, times=1000)
-    near("rule", service="ting", path="/tings$", status=503, times=1000)
+    near("rule", service="ting", path="/v1/tings$", status=503, times=1000)
     names = [unique("wait") for _ in range(5)]
     for name in names:
         org.do(org.owner, "invite", target=f"{name}@example.test", handle=name)
@@ -76,7 +76,7 @@ def everything_is_there(org, state, link):
     view = org.view(org.owner)
     names = {t["name"] for t in view["teams"]}
     check("the organization, its people and teams", {"From the old one", "From the new one"} <= names and len(view["members"]) == 5, (names, len(view["members"])))
-    check("sign-ins from both", all(call("GET", "/me", p).status == 200 for p in [state["member"], *state["owners"]]))
+    check("sign-ins from both", all(call("GET", "/v1/me", p).status == 200 for p in [state["member"], *state["owners"]]))
     for key, name, team in (("old-key", "From the old one", state["first"]), ("new-key", "From the new one", state["second"])):
         again = org.act(org.owner, "team_create", key=key, name=name)
         check(f"a repeated request, {name.lower()}, gets its old answer", again.status == 200 and again["team"] == team, again)
@@ -107,7 +107,7 @@ def back():
     until(lambda: "open" not in ends().values(), 20)
     check("open votes go on and end, one by its votes, one by its time", ends() == {v: "failed" for v in state["votes"]}, ends())
     check("each is counted once", len(org.logs(owners[0], kind="vote.failed")) == 2)
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": "By the old one again"}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": "By the old one again"}))
     logo_is(org, state["logo"], OLD_LINK)
     logo = new_logo(org, 52)
     logo_is(org, logo, OLD_LINK)
@@ -127,7 +127,7 @@ def again():
     org = state["org"]
     everything_is_there(org, state, NEW_LINK)
     check("the last name", org.view(org.owner)["org"]["name"] == "Once more")
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": "Forward"}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": "Forward"}))
     logo_is(org, state["logo"], NEW_LINK)
     time.sleep(5)
     check("no message came again", messages(state) == (5, 1), messages(state))

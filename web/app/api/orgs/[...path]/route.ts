@@ -21,7 +21,7 @@ async function proxy(request: Request, context: Context) {
     );
   // Older saved logo links may still include the removed version segment.
   if (request.method === "GET" && path[0] === "v1" && path[1] === "logos" && path.length === 3)
-    return Response.redirect(new URL(`/logos/${path[2]}`, organizationsBackend()), 307);
+    return Response.redirect(new URL(`/v1/logos/${path[2]}`, organizationsBackend()), 307);
   if (!["GET", "HEAD"].includes(request.method) && !sameOrigin(request))
     return Response.json(
       {
@@ -48,7 +48,7 @@ async function proxy(request: Request, context: Context) {
     if (request.headers.has("Content-Type"))
       headers.set("Content-Type", request.headers.get("Content-Type")!);
     const url = new URL(
-      `/${path.map(encodeURIComponent).join("/")}`,
+      `/v1/${path.map(encodeURIComponent).join("/")}`,
       organizationsBackend(),
     );
     url.search = new URL(request.url).search;

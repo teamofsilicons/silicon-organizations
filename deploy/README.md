@@ -37,7 +37,7 @@ The rest of this page has the details.
 
 Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
 
-Shared app-session integration is live as of November 16, 2026, at `/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
+Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
 
 ## Service configuration
 
@@ -73,7 +73,7 @@ Old three-part types remain in Ting's history. Their type-specific preference ru
 
 Do not re-key an old pending send after an uncertain outcome. Its original key remains unchanged; if Ting or the Accounts relay reports an idempotency conflict against the changed wire type, the job stays pending for receipt reconciliation rather than sending a duplicate. Inspect sent history and the outbox before resolving these cases. No schema/data reset is required for the Organizations database.
 
-Pages open live updates on the backend itself. Forward `/orgs/*/events` as an unbuffered stream and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
+Pages open live updates on the backend itself. Forward `/v1/orgs/*/events` as an unbuffered stream and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
 
 ## CLI archives
 

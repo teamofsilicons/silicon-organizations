@@ -101,7 +101,7 @@ async fn check_app(app_id: &str) -> anyhow::Result<()> {
     let owner = uuid::Uuid::new_v4().to_string();
     let member = uuid::Uuid::new_v4().to_string();
     let outsider = uuid::Uuid::new_v4().to_string();
-    let accounts = Router::new().route("/userinfo", get(|headers: HeaderMap| async move {
+    let accounts = Router::new().route("/v1/userinfo", get(|headers: HeaderMap| async move {
         let token = bearer(&headers).unwrap_or_default();
         let (app, uuid) = token.split_once(':').unwrap_or(("wrong", ""));
         Json(json!({"uuid":uuid,"sub":uuid,"kind":"carbon","id":"c:test.example","membership_id":format!("{app}:{uuid}")}))
@@ -412,7 +412,7 @@ async fn http_authentication_fails_closed_and_preserves_the_organizations_audien
     let redirected = Arc::new(AtomicUsize::new(0));
     let redirect_counter = redirected.clone();
     let accounts = Router::new()
-        .route("/userinfo", get(|headers: HeaderMap| async move {
+        .route("/v1/userinfo", get(|headers: HeaderMap| async move {
             match bearer(&headers).as_deref() {
                 Some("revoked" | "expired" | "disabled") => (StatusCode::UNAUTHORIZED, Json(json!({"error":"invalid_token"}))).into_response(),
                 Some("denied") => (StatusCode::FORBIDDEN, Json(json!({"error":"access_removed"}))).into_response(),
@@ -428,15 +428,15 @@ async fn http_authentication_fails_closed_and_preserves_the_organizations_audien
             redirect_counter.fetch_add(1, Ordering::SeqCst);
             async { StatusCode::OK }
         }))
-        .route("/oauth/introspect", post(|| async { Json(json!({"active":false})) }))
-        .route("/internal/organizations/actor", post(|| async {
+        .route("/v1/oauth/introspect", post(|| async { Json(json!({"active":false})) }))
+        .route("/v1/internal/organizations/actor", post(|| async {
             (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_wrong_audience","message":"Organizations session required"}})))
         }));
     // All these requests must fail before a database read is possible.
     let db = PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/unused")?;
     let server = serve(db, accounts).await?;
     let http = reqwest::Client::new();
-    let url = format!("{}/integrations/briefcase/me", server.url);
+    let url = format!("{}/v1/integrations/briefcase/me", server.url);
     for (token, status, code) in [
         (None, 401, "authentication_required"),
         (Some("revoked"), 401, "app_session_ended"),
@@ -495,16 +495,16 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     let owner = uuid::Uuid::new_v4().to_string();
     let member = uuid::Uuid::new_v4().to_string();
     let accounts=Router::new()
-      .route("/userinfo",get(|headers:HeaderMap|async move{
+      .route("/v1/userinfo",get(|headers:HeaderMap|async move{
         let token=bearer(&headers).unwrap_or_default();let (aud,id)=token.split_once(':').unwrap_or(("wrong",""));
         Json(json!({"uuid":id,"sub":id,"kind":"carbon","id":"c:publisher","membership_id":format!("{aud}:{id}")}))
       }))
-      .route("/apps/{id}",get(|Path(id):Path<String>,h:HeaderMap|async move{
+      .route("/v1/apps/{id}",get(|Path(id):Path<String>,h:HeaderMap|async move{
         let expected=format!("Basic {}",base64::engine::general_purpose::STANDARD.encode(format!("{id}:service-fixture")));
         if h.get("authorization").and_then(|h|h.to_str().ok())!=Some(expected.as_str()){return Err(axum::http::StatusCode::UNAUTHORIZED)}
         Ok(Json(json!({"app_id":id,"status":"active"})))
       }))
-      .route("/accounts/{id}",get(|Path(id):Path<String>|async move{Json(json!({"uuid":id,"id":"c:publisher","kind":"carbon","status":"active"}))}));
+      .route("/v1/accounts/{id}",get(|Path(id):Path<String>|async move{Json(json!({"uuid":id,"id":"c:publisher","kind":"carbon","status":"active"}))}));
     let server = serve(db.clone(), accounts).await?;
     let id = format!("pub-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let team = uuid::Uuid::new_v4().to_string();
@@ -525,7 +525,7 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     .execute(&db)
     .await?;
     let http = reqwest::Client::new();
-    let root = format!("{}/integrations/developer", server.url);
+    let root = format!("{}/v1/integrations/developer", server.url);
     let lookup_url = format!("{root}/publishers/{id}");
     let outside = format!("developer:{}", uuid::Uuid::new_v4());
     let lookup = http.get(&lookup_url).bearer_auth(&outside).send().await?;
@@ -588,7 +588,7 @@ async fn publishing_grants_follow_current_teams_and_service_credentials() -> any
     assert!(context.allows(&id, ResourceKind::Cells, &direct, Permission::Manage));
     assert!(context.allows(&id, ResourceKind::Apps, &direct, Permission::Publish));
     let service_url = format!(
-        "{}/integrations/silicon-cells/publishing/accounts/{member}",
+        "{}/v1/integrations/silicon-cells/publishing/accounts/{member}",
         server.url
     );
     assert_eq!(
@@ -808,7 +808,7 @@ async fn a_database_from_before_the_pods_keeps_every_row() -> anyhow::Result<()>
     let client = server.client.with_token(&format!("live:{owner}"));
     let view = client.organization(id).await?;
     assert_eq!(view["members"].as_array().unwrap().len(), 2);
-    let shown = format!("http://127.0.0.1:8660/logos/{picture}");
+    let shown = format!("http://127.0.0.1:8660/v1/logos/{picture}");
     assert_eq!(view["org"]["logo_url"], shown.as_str());
     let opened = reqwest::get(shown.replace("http://127.0.0.1:8660", &server.url)).await?;
     assert_eq!(opened.status(), 200);
@@ -829,11 +829,11 @@ async fn a_database_from_before_the_pods_keeps_every_row() -> anyhow::Result<()>
 /// every other one inactive.
 fn live_accounts() -> Router {
     Router::new()
-        .route("/oauth/introspect", axum::routing::post(|body: String| async move {
+        .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
             let uuid = body.strip_prefix("token=live%3A").or(body.strip_prefix("token=personal%3A"));
             Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
         }))
-        .route("/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
+        .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
             let (kind, uuid) = body["access_token"].as_str().unwrap().split_once(':').unwrap();
             let id = if kind == "personal" { "c:test" } else { "c:test.example" };
             Json(json!({"uuid":uuid,"id":id,"kind":"carbon","display_name":"Owner"}))
@@ -900,7 +900,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
     let owner = uuid::Uuid::new_v4().to_string();
     let (old, new) = (
         "http://127.0.0.1/api/orgs/logos/",
-        "http://127.0.0.1:8660/logos/",
+        "http://127.0.0.1:8660/v1/logos/",
     );
     let external = "https://images.example/logos/ours.png";
     let photo = "https://accounts.example/v1/photos/one.png";
@@ -938,7 +938,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
             let members = view["members"].as_array().unwrap();
             members.iter().find(|m| m["uuid"] == uuid).unwrap()["pfp_url"].clone()
         };
-        let shown_photo = format!("{}/photos/one.png", server.app.config.accounts_url);
+        let shown_photo = format!("{}/v1/photos/one.png", server.app.config.accounts_url);
         assert_eq!(photo_of(&view, &owner), shown_photo);
         assert_eq!(photo_of(&view, &guest), elsewhere);
         assert_eq!(saved(&db, &id).await?, untouched);
@@ -1008,7 +1008,7 @@ async fn saved_links_stay_and_are_shown_with_the_addresses_of_today() -> anyhow:
 
         // A new upload is shown new, saved so that the older version knows it, and replaces the old.
         let uploaded: Value = reqwest::Client::new()
-            .post(format!("{}/logos", server.url))
+            .post(format!("{}/v1/logos", server.url))
             .bearer_auth(format!("live:{owner}"))
             .header("idempotency-key", uuid::Uuid::new_v4().to_string())
             .header("content-type", "image/png")
@@ -1082,7 +1082,7 @@ async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
         // Only a personal account creates organizations.
         let who = if path == "orgs" { "personal" } else { "live" };
         let answer = reqwest::Client::new()
-            .request(method.parse()?, format!("{}/{path}", server.url))
+            .request(method.parse()?, format!("{}/v1/{path}", server.url))
             .bearer_auth(format!("{who}:{owner}"))
             .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
             .json(&body)
@@ -1094,7 +1094,7 @@ async fn wrong_input_gets_a_400_that_names_the_field() -> anyhow::Result<()> {
         assert!(named, "{path} {body}: {text}");
     }
     assert_eq!(saved(&db, &id).await?, before);
-    let asked = reqwest::get(format!("{}/invites/%00", server.url)).await?;
+    let asked = reqwest::get(format!("{}/v1/invites/%00", server.url)).await?;
     assert_eq!(asked.status(), 400);
     Ok(())
 }
@@ -1247,7 +1247,7 @@ async fn a_ticket_opens_one_live_view_for_one_member_from_our_own_site() -> anyh
     insert_org(&db, &org).await?;
     let http = reqwest::Client::new();
     let ask = async |token: Option<String>| -> anyhow::Result<(u16, Value)> {
-        let mut request = http.post(format!("{}/orgs/{id}/events/tickets", server.url));
+        let mut request = http.post(format!("{}/v1/orgs/{id}/events/tickets", server.url));
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
@@ -1258,7 +1258,7 @@ async fn a_ticket_opens_one_live_view_for_one_member_from_our_own_site() -> anyh
         let (status, body) = ask(Some(format!("live:{owner}"))).await?;
         assert_eq!(status, 201, "{body}");
         let url = body["url"].as_str().unwrap();
-        let start = format!("http://127.0.0.1:8660/orgs/{id}/events?ticket=");
+        let start = format!("http://127.0.0.1:8660/v1/orgs/{id}/events?ticket=");
         let ticket = url.strip_prefix(&start).unwrap();
         assert!(ticket.len() >= 43 && !url.contains(&owner));
         Ok(ticket.into())
@@ -1266,7 +1266,7 @@ async fn a_ticket_opens_one_live_view_for_one_member_from_our_own_site() -> anyh
     let open = async |org: &str, ticket: &str, origin: &str| -> anyhow::Result<(u16, Value)> {
         let response = http
             .get(format!(
-                "{}/orgs/{org}/events?ticket={ticket}",
+                "{}/v1/orgs/{org}/events?ticket={ticket}",
                 server.url
             ))
             .header("origin", origin)
@@ -1349,7 +1349,7 @@ async fn the_log_reads_newest_first_and_still_oldest_first() -> anyhow::Result<(
     }
     let read = async |token: String, query: String| -> anyhow::Result<(u16, Value)> {
         let r = reqwest::Client::new()
-            .get(format!("{}/orgs/{id}/logs?{query}", server.url))
+            .get(format!("{}/v1/orgs/{id}/logs?{query}", server.url))
             .bearer_auth(token)
             .send()
             .await?;
@@ -1421,7 +1421,7 @@ impl Twin {
     }
     async fn act(&mut self, who: &str, body: Value) -> anyhow::Result<Value> {
         let name = body["name"].as_str().unwrap_or("vote").to_owned();
-        let path = format!("/orgs/{}/actions", self.id);
+        let path = format!("/v1/orgs/{}/actions", self.id);
         let text = self.call(&format!("live:{who}"), &path, Some(body)).await?;
         let answer: Value = serde_json::from_str(&text)?;
         for made in ["team", "vote"] {
@@ -1469,7 +1469,7 @@ impl Twin {
         }
     }
     async fn log(&self, who: &str, query: &str) -> anyhow::Result<Value> {
-        let path = format!("/orgs/{}/logs?{query}", self.id);
+        let path = format!("/v1/orgs/{}/logs?{query}", self.id);
         Ok(serde_json::from_str(
             &self.call(&format!("live:{who}"), &path, None).await?,
         )?)
@@ -1491,11 +1491,11 @@ impl Twin {
         let team = &self.names[1].0;
         let mut seen = Vec::new();
         for (what, token, path) in [
-            ("organization", "live", format!("/orgs/{}", self.id)),
+            ("organization", "live", format!("/v1/orgs/{}", self.id)),
             (
                 "for an app",
                 "briefcase",
-                format!("/integrations/briefcase/orgs/{}", self.id),
+                format!("/v1/integrations/briefcase/orgs/{}", self.id),
             ),
         ] {
             let text = self.call(&format!("{token}:{who}"), &path, None).await?;
@@ -1527,7 +1527,7 @@ impl Twin {
                     let mut log = self.log(who, &query).await?;
                     self.compare(&mut log, &rows);
                     seen.push((format!("log {order}{page} {what}"), log));
-                    let path = format!("/orgs/{}/logs?format=csv{query}", self.id);
+                    let path = format!("/v1/orgs/{}/logs?format=csv{query}", self.id);
                     let csv = self.call(&format!("live:{who}"), &path, None).await?;
                     // The number and the time of a row are the first two columns.
                     let lines: Vec<_> = csv
@@ -1550,12 +1550,12 @@ async fn an_open_vote_is_read_by_the_other_owners_only() -> anyhow::Result<()> {
     };
     let db = PgPool::connect(&database).await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
-    let accounts = live_accounts().route("/userinfo", get(|headers: HeaderMap| async move {
+    let accounts = live_accounts().route("/v1/userinfo", get(|headers: HeaderMap| async move {
         let token = bearer(&headers).unwrap_or_default();
         let (app, uuid) = token.split_once(':').unwrap_or(("wrong", ""));
         Json(json!({"uuid":uuid,"sub":uuid,"kind":"carbon","id":"c:test.example","membership_id":format!("{app}:{uuid}")}))
     })).route(
-        "/internal/organizations/{org}/accounts/{uuid}/policy",
+        "/v1/internal/organizations/{org}/accounts/{uuid}/policy",
         axum::routing::put(|| async { Json(json!({})) }),
     );
     let server = serve(db.clone(), accounts).await?;
@@ -1678,7 +1678,7 @@ async fn an_open_vote_is_read_by_the_other_owners_only() -> anyhow::Result<()> {
         }
     }
     let votes = async |who: &str| -> anyhow::Result<Value> {
-        let path = format!("/orgs/{}", twins[0].id);
+        let path = format!("/v1/orgs/{}", twins[0].id);
         let view: Value =
             serde_json::from_str(&twins[0].call(&format!("live:{who}"), &path, None).await?)?;
         Ok(view["votes"].clone())

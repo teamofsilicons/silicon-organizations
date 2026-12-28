@@ -104,15 +104,15 @@ impl OrganizationsClient {
         endpoints::address(&page.origin().ascii_serialization()).map_err(Error::Api)
     }
     pub async fn meta(&self) -> Result<Value> {
-        self.request(Method::GET, "/meta", None, None).await
+        self.request(Method::GET, "/v1/meta", None, None).await
     }
     pub async fn me(&self) -> Result<Value> {
-        self.request(Method::GET, "/me", None, None).await
+        self.request(Method::GET, "/v1/me", None, None).await
     }
     pub async fn login_slt(&self, slt: &str, key: &str) -> Result<Value> {
         self.request(
             Method::POST,
-            "/auth/slt",
+            "/v1/auth/slt",
             Some(&json!({"slt":slt})),
             Some(key),
         )
@@ -127,7 +127,7 @@ impl OrganizationsClient {
     ) -> Result<Value> {
         self.request(
             Method::POST,
-            "/auth/code",
+            "/v1/auth/code",
             Some(&json!({"code":code,"redirect_uri":redirect_uri,"code_verifier":verifier})),
             Some(key),
         )
@@ -136,31 +136,31 @@ impl OrganizationsClient {
     pub async fn refresh(&self, token: &str, key: &str) -> Result<Value> {
         self.request(
             Method::POST,
-            "/auth/refresh",
+            "/v1/auth/refresh",
             Some(&json!({"refresh_token":token})),
             Some(key),
         )
         .await
     }
     pub async fn logout(&self, key: &str) -> Result<Value> {
-        self.request(Method::POST, "/auth/logout", Some(&json!({})), Some(key))
+        self.request(Method::POST, "/v1/auth/logout", Some(&json!({})), Some(key))
             .await
     }
     pub async fn organizations(&self) -> Result<Value> {
-        self.request(Method::GET, "/orgs", None, None).await
+        self.request(Method::GET, "/v1/orgs", None, None).await
     }
     pub async fn available(&self, org: &str) -> Result<Value> {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
         self.request(
             Method::GET,
-            &format!("/orgs/availability/{org}"),
+            &format!("/v1/orgs/availability/{org}"),
             None,
             None,
         )
         .await
     }
     pub async fn create(&self, input: &Value, key: &str) -> Result<Value> {
-        self.request(Method::POST, "/orgs", Some(input), Some(key))
+        self.request(Method::POST, "/v1/orgs", Some(input), Some(key))
             .await
     }
     /// Upload a PNG, JPEG or WebP as a draft using the public raw-body API.
@@ -183,7 +183,7 @@ impl OrganizationsClient {
     }
     pub async fn organization(&self, org: &str) -> Result<Value> {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
-        self.request(Method::GET, &format!("/orgs/{org}"), None, None)
+        self.request(Method::GET, &format!("/v1/orgs/{org}"), None, None)
             .await
     }
     /// Open a server-owned Ting receiver for this account's organization view.
@@ -223,7 +223,7 @@ impl OrganizationsClient {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
         self.request(
             Method::POST,
-            &format!("/orgs/{org}/actions"),
+            &format!("/v1/orgs/{org}/actions"),
             Some(input),
             Some(key),
         )
@@ -232,7 +232,7 @@ impl OrganizationsClient {
     pub async fn invitation(&self, id: &str) -> Result<Value> {
         self.request(
             Method::GET,
-            &format!("/invites/{}", segment(id)),
+            &format!("/v1/invites/{}", segment(id)),
             None,
             None,
         )
@@ -248,7 +248,7 @@ impl OrganizationsClient {
         self.request(
             Method::POST,
             &format!(
-                "/invites/{}/{}",
+                "/v1/invites/{}/{}",
                 segment(id),
                 if accept { "accept" } else { "decline" }
             ),
@@ -267,7 +267,7 @@ impl OrganizationsClient {
         }
         self.request(
             Method::GET,
-            &format!("/orgs/{org}/logs?{}", q.finish()),
+            &format!("/v1/orgs/{org}/logs?{}", q.finish()),
             None,
             None,
         )
@@ -298,13 +298,13 @@ impl OrganizationsClient {
     pub async fn apps(&self, q: &str) -> Result<Value> {
         let mut s = url::form_urlencoded::Serializer::new(String::new());
         s.append_pair("q", q);
-        self.request(Method::GET, &format!("/apps?{}", s.finish()), None, None)
+        self.request(Method::GET, &format!("/v1/apps?{}", s.finish()), None, None)
             .await
     }
     pub async fn report(&self, message: &str, pr: Option<&str>, key: &str) -> Result<Value> {
         self.request(
             Method::POST,
-            "/reports",
+            "/v1/reports",
             Some(&json!({"message":message,"pr":pr})),
             Some(key),
         )

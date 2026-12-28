@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     );
   try {
     const response = await fetch(
-      `${organizationsBackend()}/invites/${encodeURIComponent(id)}/accept`,
+      `${organizationsBackend()}/v1/invites/${encodeURIComponent(id)}/accept`,
       {
         method: "POST",
         headers: {

@@ -189,7 +189,7 @@ def main():
     elif args.action == "web":
         start_web()
     else:
-        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/meta"),
+        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/v1/meta"),
                           ("Organizations API", "http://localhost:8660/healthz"), ("Organizations site", "http://localhost:8661"),
                           ("Ting", "http://localhost:8662/healthz")]:
             print(f"{name}: {'ready' if endpoint(url) else 'not ready'} ({url})")

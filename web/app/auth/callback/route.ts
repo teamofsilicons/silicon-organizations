@@ -29,7 +29,7 @@ export async function GET(request: Request) {
   if (!code)
     return NextResponse.redirect(new URL("/?signin=missing", organizationsPages()));
   try {
-    const response = await fetch(`${organizationsBackend()}/auth/code`, {
+    const response = await fetch(`${organizationsBackend()}/v1/auth/code`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

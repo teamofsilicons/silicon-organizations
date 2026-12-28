@@ -110,7 +110,7 @@ test("servers that refresh together repeat one operation and agree on the result
   const { accessTokenFor, id } = await expiredSession();
   const keys = new Set<string>();
   globalThis.fetch = async (url, init) => {
-    assert.equal(url, "https://backend.orgs.example/auth/refresh");
+    assert.equal(url, "https://backend.orgs.example/v1/auth/refresh");
     keys.add(new Headers(init!.headers).get("Idempotency-Key")!);
     await new Promise((done) => setTimeout(done, 10));
     return renewed();

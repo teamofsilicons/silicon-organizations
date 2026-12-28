@@ -14,18 +14,18 @@ Replace `{app}` with the exact Accounts app ID, such as `briefcase`, `write`,
 
 | Route | Result |
 | --- | --- |
-| `GET /integrations/{app}/me` | `account_uuid`, direct `organizations` with capabilities, `groups` and `share_targets` |
-| `GET /integrations/{app}/orgs/{org}` | Current role-filtered organization, visible members, teams and capabilities |
-| `POST /integrations/{app}/orgs/{org}/actions` | An existing organization action with `Idempotency-Key` |
+| `GET /v1/integrations/{app}/me` | `account_uuid`, direct `organizations` with capabilities, `groups` and `share_targets` |
+| `GET /v1/integrations/{app}/orgs/{org}` | Current role-filtered organization, visible members, teams and capabilities |
+| `POST /v1/integrations/{app}/orgs/{org}/actions` | An existing organization action with `Idempotency-Key` |
 
 The token must belong to both the selected account and the app in the path.
 A Write token cannot be used on the Briefcase route by changing a header, query
-parameter or JSON field. The ordinary `/orgs` and `/auth/*` routes still
-use Organizations sessions. `/integrations/briefcase/*` remains compatible
+parameter or JSON field. The ordinary `/v1/orgs` and `/v1/auth/*` routes still
+use Organizations sessions. `/v1/integrations/briefcase/*` remains compatible
 with the Briefcase integration.
 
 Organizations uses the official Accounts client to verify the bearer token
-through live `/userinfo` on each request, with redirects disabled and a
+through live `/v1/userinfo` on each request, with redirects disabled and a
 10-second total timeout. It checks `sub == uuid` and
 `membership_id == {app}:{uuid}` in that verified response. Accounts verifies
 signature, expiry, revocation, account/app status, app membership and current

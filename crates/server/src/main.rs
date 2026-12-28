@@ -980,7 +980,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/health", get(health))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/meta", get(meta))
+        .route("/v1/meta", get(meta))
         .route(
             "/openapi.json",
             get(|| async {
@@ -1016,7 +1016,7 @@ async fn serve() -> anyhow::Result<()> {
                     axum::http::header::CONTENT_DISPOSITION,
                 ]),
         )
-        .route("/dev/outbox", get(api::dev_outbox))
+        .route("/v1/dev/outbox", get(api::dev_outbox))
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response
