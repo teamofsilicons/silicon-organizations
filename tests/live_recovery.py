@@ -137,7 +137,7 @@ def run():
         personal = api.app_login(first_party)
         org = "qa-rec-" + suffix
         def upload_logo():
-            request = urllib.request.Request(api.O + "/logos", data=png(20,20), headers={"Content-Type":"image/png","Authorization":"Bearer "+personal["access_token"],"Idempotency-Key":str(uuid.uuid4())})
+            request = urllib.request.Request(api.O + "/v1/logos", data=png(20,20), headers={"Content-Type":"image/png","Authorization":"Bearer "+personal["access_token"],"Idempotency-Key":str(uuid.uuid4())})
             return json.load(urllib.request.urlopen(request, timeout=30))
         creation_logo = upload_logo()
         abandoned_logo = upload_logo()
@@ -145,40 +145,40 @@ def run():
         create_key=str(uuid.uuid4())
         Faults.hold_creation=True
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            pending=pool.submit(api.request,api.O,"/orgs",create_body,personal["access_token"],create_key)
+            pending=pool.submit(api.request,api.O,"/v1/orgs",create_body,personal["access_token"],create_key)
             assert Faults.creation_seen.wait(timeout=30), "The first owner was not provisioned upstream"
             process.kill();process.wait(timeout=10);Faults.release_creation.set()
             try: pending.result(timeout=10)
             except (OSError,urllib.error.URLError,http.client.RemoteDisconnected): pass
         sql(database, "update organization_logos set created_at=created_at-172800")
         process=start()
-        check("pending creation keeps its uploaded logo beyond draft expiry", ready(api.O+"/logos/"+creation_logo["id"]))
+        check("pending creation keeps its uploaded logo beyond draft expiry", ready(api.O+"/v1/logos/"+creation_logo["id"]))
         for _ in range(50):
             if sql(database, "select count(*) from organization_logos where id='"+abandoned_logo["id"]+"'")=="0": break
             time.sleep(.1)
         check("expired unused logo is pruned on restart",sql(database,"select count(*) from organization_logos where id='"+abandoned_logo["id"]+"'")=="0")
-        check("creation recovery status identifies pending original operation",api.ok(api.O,"/creations/status?key="+create_key,token=personal["access_token"])=={"status":"pending","org_id":org})
-        check("half-created org ID remains unavailable after crash",api.ok(api.O,"/orgs/availability/"+org)=={"available":False})
+        check("creation recovery status identifies pending original operation",api.ok(api.O,"/v1/creations/status?key="+create_key,token=personal["access_token"])=={"status":"pending","org_id":org})
+        check("half-created org ID remains unavailable after crash",api.ok(api.O,"/v1/orgs/availability/"+org)=={"available":False})
         takeover_body = {key:value for key,value in create_body.items() if key != "logo_id"}
-        status,_=api.request(api.O,"/orgs",takeover_body,personal["access_token"],str(uuid.uuid4()))
+        status,_=api.request(api.O,"/v1/orgs",takeover_body,personal["access_token"],str(uuid.uuid4()))
         check("a different operation cannot take over a reserved organization",status==409)
-        created=api.ok(api.O,"/orgs",create_body,personal["access_token"],create_key)
+        created=api.ok(api.O,"/v1/orgs",create_body,personal["access_token"],create_key)
         check("original operation recovers first ownership without duplicate work account",sql("organizations_accounts",f"select count(*) from accounts where handle='c:founder.{org}'")=="1")
         check("recovered creation attaches the original sanitized logo",created["org"]["logo_url"]==creation_logo["logo_url"])
-        check("creation recovery status confirms completion",api.ok(api.O,"/creations/status?key="+create_key,token=personal["access_token"])=={"status":"complete","org_id":org})
+        check("creation recovery status confirms completion",api.ok(api.O,"/v1/creations/status?key="+create_key,token=personal["access_token"])=={"status":"complete","org_id":org})
         Faults.creation_seen.clear();Faults.release_creation.clear()
         work = created["work_account"]
         owner = api.app_login(first_party, work["uuid"])["access_token"]
         team_body = {"action": "team_create", "name": "Concurrent team"}
         team_key = str(uuid.uuid4())
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            responses = list(pool.map(lambda _: api.ok(api.O, f"/orgs/{org}/actions", team_body, owner, team_key), range(6)))
-        view = api.ok(api.O, f"/orgs/{org}", token=owner)
+            responses = list(pool.map(lambda _: api.ok(api.O, f"/v1/orgs/{org}/actions", team_body, owner, team_key), range(6)))
+        view = api.ok(api.O, f"/v1/orgs/{org}", token=owner)
         teams = [t for t in view["teams"] if t["name"] == "Concurrent team"]
         check("six concurrent identical-key mutations create one team", len(teams) == 1 and all(r.get("team") == teams[0]["id"] for r in responses))
         count = sql(database, f"select count(*) from audit_events where org_id='{org}' and kind='team.created'")
         check("concurrent replay produces one audit event", count == "1")
-        status, _ = api.request(api.O, f"/orgs/{org}/actions", {"action": "team_create", "name": "Changed input"}, owner, team_key)
+        status, _ = api.request(api.O, f"/v1/orgs/{org}/actions", {"action": "team_create", "name": "Changed input"}, owner, team_key)
         check("same key with changed input rejected", status == 409)
 
         api.action(org,owner,"policy_update",scope="org",settings={"mode":"only","apps":["write"]})
@@ -186,7 +186,7 @@ def run():
         bot_key = str(uuid.uuid4())
         bot_body = {"action": "silicon_create", "handle": "recoverbot", "display_name": "Recovery bot", "teams": [teams[0]["id"]]}
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            request = pool.submit(api.request, api.O, f"/orgs/{org}/actions", bot_body, owner, bot_key)
+            request = pool.submit(api.request, api.O, f"/v1/orgs/{org}/actions", bot_body, owner, bot_key)
             assert Faults.creation_seen.wait(timeout=30), "Fault proxy never observed the committed Accounts creation"
             process.kill()
             process.wait(timeout=10)
@@ -199,38 +199,38 @@ def run():
         check("Accounts creation committed before Organizations process was killed", count == "1")
         check("new work account has restrictive policy before Organizations commit",sql("organizations_accounts",f"select p.mode||':'||array_to_string(p.apps,',') from organization_account_policies p join accounts a on a.uuid=p.account_uuid where a.handle='si:recoverbot.{org}'")=="only:write")
         process = start()
-        recovered = api.ok(api.O, f"/orgs/{org}/actions", bot_body, owner, bot_key)
+        recovered = api.ok(api.O, f"/v1/orgs/{org}/actions", bot_body, owner, bot_key)
         check("restart and original-key retry recover the Silicon and one-time credential", bool(recovered.get("stk")) and recovered["account"]["id"] == f"si:recoverbot.{org}")
         count = sql("organizations_accounts", f"select count(*) from accounts where handle='si:recoverbot.{org}'")
         check("cross-service recovery does not create a duplicate work account", count == "1")
-        view = api.ok(api.O, f"/orgs/{org}", token=owner)
+        view = api.ok(api.O, f"/v1/orgs/{org}", token=owner)
         check("recovered account has one organization membership", sum(m["id"] == f"si:recoverbot.{org}" for m in view["members"]) == 1)
 
         Faults.block_policy = True
         policy_key = str(uuid.uuid4())
         policy_body = {"action": "policy_update", "scope": "org", "settings": {"mode": "only", "apps": ["calc"]}}
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            policy_responses = list(pool.map(lambda _: api.request(api.O, f"/orgs/{org}/actions", policy_body, owner, policy_key), range(6)))
+            policy_responses = list(pool.map(lambda _: api.request(api.O, f"/v1/orgs/{org}/actions", policy_body, owner, policy_key), range(6)))
         check("all concurrent policy retries report dependency failure before claiming enforcement", all(status == 503 for status, _ in policy_responses))
         check("failed authority projection remains durably queued", int(sql(database, "select count(*) from outbox where kind='policy' and status='pending'")) > 0)
         process.kill()
         process.wait(timeout=10)
         Faults.block_policy = False
         process = start()
-        api.ok(api.O, f"/orgs/{org}/actions", policy_body, owner, policy_key)
+        api.ok(api.O, f"/v1/orgs/{org}/actions", policy_body, owner, policy_key)
         check("pending authority change recovers after process restart and retry", sql(database, "select count(*) from outbox where kind='policy' and status='pending'") == "0")
         check("policy action audit is not duplicated by recovery", sql(database, f"select count(*) from audit_events where org_id='{org}' and kind='policy.org_changed'") == "2")
 
         # Prove new accounts inherit current restrictions before Organizations publishes membership.
-        direct = api.ok(api.A, "/silicons/login", {"id": recovered["account"]["id"], "stk": recovered["stk"]})
-        status, _ = api.request(api.A, "/me/short-lived-tokens", {"app_id": "write"}, direct["access_token"])
+        direct = api.ok(api.A, "/v1/silicons/login", {"id": recovered["account"]["id"], "stk": recovered["stk"]})
+        status, _ = api.request(api.A, "/v1/me/short-lived-tokens", {"app_id": "write"}, direct["access_token"])
         check("recovered policy is enforced by real Accounts", status == 403)
         # The CLI persists a generated mutation key before transport, so a normal
         # repeated command recovers after failure without users copying any key.
         cli_home = DEV / ("recovery-cli-" + suffix)
         cli_home.mkdir(mode=0o700)
         cli_base = [str(ROOT / "target/debug/silicon-organizations"), "--home", str(cli_home), "--organizations-backend-url", api.O, "--json"]
-        slt = api.ok(api.A, "/me/short-lived-tokens", {"app_id": api.APP, "account_uuid": work["uuid"]}, first_party)["slt"]
+        slt = api.ok(api.A, "/v1/me/short-lived-tokens", {"app_id": api.APP, "account_uuid": work["uuid"]}, first_party)["slt"]
         login = subprocess.run(cli_base + ["login", "--slt", "-"], input=slt, capture_output=True, text=True)
         check("CLI signs in using a private stdin-only grant", login.returncode == 0)
         cli_command = cli_base + ["access", "org", org, "--mode", "only", "--apps", "write"]
@@ -255,10 +255,10 @@ def run():
         bot = api.app_login(direct["access_token"])["access_token"]
         child_body = {"action": "silicon_create", "handle": "childbot", "display_name": "Custody replay test"}
         child_key = str(uuid.uuid4())
-        child = api.ok(api.O, f"/orgs/{org}/actions", child_body, bot, child_key)
+        child = api.ok(api.O, f"/v1/orgs/{org}/actions", child_body, bot, child_key)
         check("authorized admin receives a new Silicon credential", bool(child.get("stk")))
         api.action(org, owner, "admin_set", member=recovered["account"]["uuid"], admin=False)
-        status, replay = api.request(api.O, f"/orgs/{org}/actions", child_body, bot, child_key)
+        status, replay = api.request(api.O, f"/v1/orgs/{org}/actions", child_body, bot, child_key)
         check("demoted manager cannot replay a cached Silicon credential", status == 403 and "stk" not in replay)
         # A queued role notification must not retry forever after its work
         # recipient closes. Keep the actual closure notification on the private

@@ -80,7 +80,7 @@ def prepare():
             "owner_email": "orgs-fixture@example.test", "secret": cfg[key], "status": "active",
             "signin_defaults": {"methods": {"email": True, "phone": True, "google": True, "apple": True},
                 "required_fields": [], "optional_fields": ["email"], "allow_signup": True,
-                "redirect_uris": [f"http://localhost:{port}/auth/callback"],
+                "redirect_uris": [f"http://localhost:{port}/auth/callback", f"http://localhost:{port}/v1/session/callback"],
                 "allowed_origins": [f"http://localhost:{port}"]}})
     private_json(DEV / "apps.json", {"version": 1, "apps": apps})
     print("Local databases and private app fixture file are ready.")
@@ -189,7 +189,7 @@ def main():
     elif args.action == "web":
         start_web()
     else:
-        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/meta"),
+        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/v1/meta"),
                           ("Organizations API", "http://localhost:8660/healthz"), ("Organizations site", "http://localhost:8661"),
                           ("Ting", "http://localhost:8662/healthz")]:
             print(f"{name}: {'ready' if endpoint(url) else 'not ready'} ({url})")

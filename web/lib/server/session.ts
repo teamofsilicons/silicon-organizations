@@ -179,7 +179,7 @@ export async function accessTokenFor(id: string): Promise<string | null> {
       );
       continue;
     }
-    const response = await fetch(`${organizationsBackend()}/auth/refresh`, {
+    const response = await fetch(`${organizationsBackend()}/v1/auth/refresh`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

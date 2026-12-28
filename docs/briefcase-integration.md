@@ -1,7 +1,7 @@
 # Briefcase integration
 
 Briefcase uses the shared [app integration API](app-integrations.md) with its
-own Accounts session at `/integrations/briefcase`. Its existing paths,
+own Accounts session at `/v1/integrations/briefcase`. Its existing paths,
 request bodies and response shapes are preserved. The same implementation
 supports other apps using their own app IDs and sessions.
 

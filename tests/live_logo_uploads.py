@@ -63,7 +63,7 @@ def run():
     first_party = api.login_carbon("orgs-fixture@example.test")["access_token"]
     personal = api.app_login(first_party)["access_token"]
     image = png()
-    check("anonymous upload is rejected", raw("/logos", image)[0] == 401)
+    check("anonymous upload is rejected", raw("/v1/logos", image)[0] == 401)
     checks = [
         ("SVG rejected", b"<svg onload='alert(1)'/>", "image/svg+xml", 415),
         ("HTML disguised as PNG rejected", b"<html>bad</html>", "image/png", 422),
@@ -74,55 +74,55 @@ def run():
         ("pixel count above 4 million rejected before decode", png(3000, 2000), "image/png", 422),
     ]
     for name, body, kind, expected in checks:
-        check(name, raw("/logos", body, personal, content_type=kind)[0] == expected)
+        check(name, raw("/v1/logos", body, personal, content_type=kind)[0] == expected)
     key = str(uuid.uuid4())
-    status, _, uploaded = raw("/logos", image, personal, key)
+    status, _, uploaded = raw("/v1/logos", image, personal, key)
     check("valid PNG uploads and is scaled to 512 pixels", status == 200 and uploaded["width"] == 512 and uploaded["height"] == 341)
-    same = raw("/logos", image, personal, key)
+    same = raw("/v1/logos", image, personal, key)
     check("same upload key returns original image", same[0] == 200 and same[2]["id"] == uploaded["id"])
-    check("same key with different image is rejected", raw("/logos", png(50, 50), personal, key)[0] == 409)
-    status, headers, stored = raw("/logos/" + uploaded["id"])
+    check("same key with different image is rejected", raw("/v1/logos", png(50, 50), personal, key)[0] == 409)
+    status, headers, stored = raw("/v1/logos/" + uploaded["id"])
     check("public media serves sanitized PNG with nosniff", status == 200 and headers["content-type"] == "image/png" and headers["x-content-type-options"] == "nosniff" and stored.startswith(b"\x89PNG"))
     check("original image metadata is stripped", b"synthetic-private-metadata" not in stored)
     org = "qa-logo-" + uuid.uuid4().hex[:8]
     creation_key = str(uuid.uuid4())
     body = {"org_id": org, "name": "Logo boundary acceptance", "handle": "founder", "logo_id": uploaded["id"]}
-    created = api.ok(api.O, "/orgs", body, personal, creation_key)
+    created = api.ok(api.O, "/v1/orgs", body, personal, creation_key)
     check("creation attaches owned uploaded logo", created["org"]["logo_url"] == uploaded["logo_url"])
-    check("creation status confirms original operation completed", api.ok(api.O, "/creations/status?key=" + creation_key, token=personal) == {"status": "complete", "org_id": org})
-    check("creation replay returns original work identity", api.ok(api.O, "/orgs", body, personal, creation_key)["work_account"]["uuid"] == created["work_account"]["uuid"])
+    check("creation status confirms original operation completed", api.ok(api.O, "/v1/creations/status?key=" + creation_key, token=personal) == {"status": "complete", "org_id": org})
+    check("creation replay returns original work identity", api.ok(api.O, "/v1/orgs", body, personal, creation_key)["work_account"]["uuid"] == created["work_account"]["uuid"])
     owner = api.app_login(first_party, created["work_account"]["uuid"])["access_token"]
     second_org = "qa-logo-" + uuid.uuid4().hex[:8]
-    status, _ = api.request(api.O, "/orgs", {**body, "org_id": second_org}, personal)
+    status, _ = api.request(api.O, "/v1/orgs", {**body, "org_id": second_org}, personal)
     check("another organization cannot claim an attached logo", status == 403)
-    check("invalid attachment does not reserve an org ID", api.ok(api.O, "/orgs/availability/" + second_org)["available"] is True)
-    draft = raw("/logos", image, personal)[2]
-    status, _ = api.request(api.O, f"/orgs/{org}/actions", {"action": "update", "logo_id": draft["id"]}, owner)
+    check("invalid attachment does not reserve an org ID", api.ok(api.O, "/v1/orgs/availability/" + second_org)["available"] is True)
+    draft = raw("/v1/logos", image, personal)[2]
+    status, _ = api.request(api.O, f"/v1/orgs/{org}/actions", {"action": "update", "logo_id": draft["id"]}, owner)
     check("another identity cannot attach a private draft", status == 403)
-    check("creation status does not reveal another actor's request", api.ok(api.O, "/creations/status?key=" + creation_key, token=owner) == {"status": "none"})
-    replacement = raw("/logos", png(40, 30), owner)[2]
+    check("creation status does not reveal another actor's request", api.ok(api.O, "/v1/creations/status?key=" + creation_key, token=owner) == {"status": "none"})
+    replacement = raw("/v1/logos", png(40, 30), owner)[2]
     bot = api.action(org, owner, "silicon_create", handle="member", display_name="Logo test member")
-    first_bot = api.ok(api.A, "/silicons/login", {"id": bot["account"]["id"], "stk": bot["stk"]})
+    first_bot = api.ok(api.A, "/v1/silicons/login", {"id": bot["account"]["id"], "stk": bot["stk"]})
     member = api.app_login(first_bot["access_token"])["access_token"]
-    check("regular member cannot upload logo", raw("/logos", image, member)[0] == 403)
-    check("regular member cannot change org logo", api.request(api.O, f"/orgs/{org}/actions", {"action": "update", "logo_id": replacement["id"]}, member)[0] == 403)
+    check("regular member cannot upload logo", raw("/v1/logos", image, member)[0] == 403)
+    check("regular member cannot change org logo", api.request(api.O, f"/v1/orgs/{org}/actions", {"action": "update", "logo_id": replacement["id"]}, member)[0] == 403)
     before = sql(f"SELECT jsonb_build_array(state->'name',state->'logo_url',state->'version') FROM organizations WHERE org_id='{org}'")
     reservation_count = sql(f"SELECT count(*) FROM organization_logo_reservations WHERE logo_id='{uploaded['id']}'")
     denied_key = str(uuid.uuid4())
-    status, _ = api.request(api.O, f"/orgs/{org}/actions", {"action": "update", "logo_id": uploaded["id"]}, member, denied_key)
+    status, _ = api.request(api.O, f"/v1/orgs/{org}/actions", {"action": "update", "logo_id": uploaded["id"]}, member, denied_key)
     check("regular member cannot reuse the same organization's attached logo", status == 403)
     check("denied attached-logo update creates no operation or reservation", sql(f"SELECT count(*) FROM operations WHERE key='{denied_key}'") == "0" and sql(f"SELECT count(*) FROM organization_logo_reservations WHERE logo_id='{uploaded['id']}'") == reservation_count)
-    check("denied attached-logo update preserves org and media", sql(f"SELECT jsonb_build_array(state->'name',state->'logo_url',state->'version') FROM organizations WHERE org_id='{org}'") == before and raw("/logos/" + uploaded["id"])[0] == 200)
+    check("denied attached-logo update preserves org and media", sql(f"SELECT jsonb_build_array(state->'name',state->'logo_url',state->'version') FROM organizations WHERE org_id='{org}'") == before and raw("/v1/logos/" + uploaded["id"])[0] == 200)
     invalid_key = str(uuid.uuid4())
-    status, _ = api.request(api.O, f"/orgs/{org}/actions", {"action": "update", "name": "", "logo_id": replacement["id"]}, owner, invalid_key)
+    status, _ = api.request(api.O, f"/v1/orgs/{org}/actions", {"action": "update", "name": "", "logo_id": replacement["id"]}, owner, invalid_key)
     check("authorized invalid update is rejected before pinning a draft", status == 400 and sql(f"SELECT count(*) FROM organization_logo_reservations WHERE logo_id='{replacement['id']}'") == "0")
     invalid_op = sql(f"SELECT operation_id FROM operations WHERE key='{invalid_key}'")
     check("invalid update creates no org, audit or outbox side effects", sql(f"SELECT jsonb_build_array(state->'name',state->'logo_url',state->'version') FROM organizations WHERE org_id='{org}'") == before and sql(f"SELECT count(*) FROM organization_logos WHERE id='{replacement['id']}' AND org_id IS NULL") == "1" and sql(f"SELECT (SELECT count(*) FROM audit_events WHERE event_key LIKE '{invalid_op}:%')+(SELECT count(*) FROM outbox WHERE event_key LIKE '{invalid_op}:%')+(SELECT count(*) FROM organization_reservations WHERE operation_id='{invalid_op}')") == "0")
     updated = api.action(org, owner, "update", logo_id=replacement["id"])
     check("admin can replace logo", updated["org"]["logo_url"] == replacement["logo_url"])
-    check("replaced image is no longer served", raw("/logos/" + uploaded["id"])[0] == 404)
+    check("replaced image is no longer served", raw("/v1/logos/" + uploaded["id"])[0] == 404)
     removed = api.action(org, owner, "update", logo_url=None)
-    check("admin can remove logo", removed["org"]["logo_url"] is None and raw("/logos/" + replacement["id"])[0] == 404)
+    check("admin can remove logo", removed["org"]["logo_url"] is None and raw("/v1/logos/" + replacement["id"])[0] == 404)
     summary = {"org_id": org, "checks": CHECKS, "scope": "Synthetic local Accounts and Organizations HTTP APIs"}
     (ROOT / ".dev/acceptance-logo-results.json").write_text(json.dumps(summary, indent=2) + "\n")
     print("Completed", len(CHECKS), "logo API checks")

@@ -172,7 +172,7 @@ class Live:
     def __init__(self, org=None, who=None, copy=0, path=None, headers=None):
         self.events, self.changed, self.ended, self.last_byte = [], threading.Condition(), None, time.time()
         self.connection = http.client.HTTPConnection(COPIES[copy], timeout=60)
-        path = path or f"/orgs/{org}/events"
+        path = path or f"/v1/orgs/{org}/events"
         sent = {"Accept": "text/event-stream", **(headers or {})}
         if who is not None:
             sent["Authorization"] = f"Bearer {token_of(who)}"
@@ -360,7 +360,7 @@ class Person:
 def sign_in(account_uuid, copy=None):
     """The way everybody takes: a short-lived token from Accounts, exchanged at Organizations."""
     slt = near("slt", uuid=account_uuid)["slt"]
-    tokens = good(call("POST", "/auth/slt", body={"slt": slt}, copy=copy)).json
+    tokens = good(call("POST", "/v1/auth/slt", body={"slt": slt}, copy=copy)).json
     return Person(near("change", uuid=account_uuid, fields={}), tokens)
 
 
@@ -385,17 +385,17 @@ class Org:
         self.personal = founder or carbon("founder", emails=[f"{unique('founder')}@example.test"])
         self.id = unique(name)
         body = {"org_id": self.id, "name": f"{name.title()} Studio", "handle": handle, **fields}
-        self.created = good(call("POST", "/orgs", self.personal, body))
+        self.created = good(call("POST", "/v1/orgs", self.personal, body))
         self.owner = sign_in(self.created["work_account"]["uuid"])
 
     def act(self, who, action, key=NEW_KEY, copy=None, **fields):
-        return call("POST", f"/orgs/{self.id}/actions", who, {"action": action, **fields}, key, copy)
+        return call("POST", f"/v1/orgs/{self.id}/actions", who, {"action": action, **fields}, key, copy)
 
     def do(self, who, action, **fields):
         return good(self.act(who, action, **fields))
 
     def view(self, who, copy=None):
-        return good(call("GET", f"/orgs/{self.id}", who, copy=copy)).json
+        return good(call("GET", f"/v1/orgs/{self.id}", who, copy=copy)).json
 
     def member(self, person, who=None, copy=None):
         everybody = self.view(who or self.owner, copy)["members"]
@@ -413,7 +413,7 @@ class Org:
         """Invites a person and accepts for them. Gives the work account, signed in."""
         personal = personal or carbon(handle, emails=[f"{unique(handle)}@example.test"])
         invite = self.do(who or self.owner, "invite", target=personal.id, handle=unique(handle), **fields)["invite"]
-        answer = good(call("POST", f"/invites/{invite}/accept", personal, {}))
+        answer = good(call("POST", f"/v1/invites/{invite}/accept", personal, {}))
         work = sign_in(answer["work_account"]["uuid"])
         work.personal = personal
         return work
@@ -432,7 +432,7 @@ class Org:
 
     def logs(self, who, copy=None, **filters):
         query = urllib.parse.urlencode(filters)
-        return good(call("GET", f"/orgs/{self.id}/logs?{query}", who, copy=copy)).json["events"]
+        return good(call("GET", f"/v1/orgs/{self.id}/logs?{query}", who, copy=copy)).json["events"]
 
 
 def wait_until_ready(seconds=90):
@@ -448,10 +448,10 @@ def wait_until_ready(seconds=90):
 
 def templates():
     """All calls of the API: the ones in openapi.json and the ones for other apps."""
-    described = good(call("GET", "/openapi.json")).json["paths"]
-    calls = [(method.upper(), path) for path, methods in described.items() for method in methods
+    described = good(call("GET", "/v1/openapi.json")).json["paths"]
+    calls = [(method.upper(), "/v1" + path) for path, methods in described.items() for method in methods
              if method in ("get", "post", "patch", "put", "delete")]
-    root = "/integrations/{app}"
+    root = "/v1/integrations/{app}"
     return calls, [("GET", f"{root}/me"), ("GET", f"{root}/publishing"), ("GET", f"{root}/publishers/{{org}}"),
                    ("GET", f"{root}/publishing/accounts/{{uuid}}"), ("GET", f"{root}/orgs/{{org}}/publishing-policy"),
                    ("POST", f"{root}/orgs/{{org}}/publishing-policy/validate"), ("GET", f"{root}/orgs/{{org}}"),

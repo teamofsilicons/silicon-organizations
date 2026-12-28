@@ -4,9 +4,8 @@ use aes_gcm::{
 };
 use axum::{
     Json, Router,
-    extract::{MatchedPath, Path, Query, Request, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
-    middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -16,16 +15,7 @@ use sha2::{Digest, Sha256};
 use silicon_accounts_client::AccountsClient;
 use silicon_organizations_core::*;
 use sqlx::{PgPool, Row};
-use std::{
-    collections::BTreeMap,
-    fs,
-    process::Command,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 mod api;
 mod contacts;
 mod integrations;
@@ -505,119 +495,6 @@ pub async fn effects(
 async fn healthz() -> Json<Value> {
     Json(json!({"alive":true,"service":APP_ID,"version":env!("CARGO_PKG_VERSION")}))
 }
-
-static STARTED: OnceLock<Instant> = OnceLock::new();
-static REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
-static REQUESTS_BY_ENDPOINT: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
-
-async fn count_requests(request: Request, next: Next) -> Response {
-    STARTED.get_or_init(Instant::now);
-    let endpoint = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|matched| matched.as_str().to_owned())
-        .unwrap_or_else(|| "<unmatched>".to_owned());
-    if !matches!(endpoint.as_str(), "/health" | "/healthz" | "/readyz") {
-        REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut by_endpoint) = REQUESTS_BY_ENDPOINT
-            .get_or_init(|| Mutex::new(BTreeMap::new()))
-            .lock()
-        {
-            *by_endpoint.entry(endpoint).or_default() += 1;
-        }
-    }
-    next.run(request).await
-}
-
-async fn health() -> Json<Value> {
-    Json(health_snapshot())
-}
-
-fn health_snapshot() -> Value {
-    let by_endpoint = REQUESTS_BY_ENDPOINT
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
-        .lock()
-        .map(|values| values.clone())
-        .unwrap_or_default();
-    let (memory_used, memory_total) = memory();
-    let (storage_used, storage_total) = storage();
-    json!({
-        "status": "ok", "service": APP_ID,
-        "uptime_seconds": STARTED.get_or_init(Instant::now).elapsed().as_secs(),
-        "memory": {"used_bytes": memory_used, "total_bytes": memory_total},
-        "storage": {"used_bytes": storage_used, "total_bytes": storage_total},
-        "requests_total": REQUESTS_TOTAL.load(Ordering::Relaxed),
-        "requests_by_endpoint": by_endpoint,
-        "process": {"pid": std::process::id()}
-    })
-}
-
-fn memory() -> (Option<u64>, Option<u64>) {
-    let used = fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status.lines().find_map(|line| {
-                line.strip_prefix("VmRSS:")?
-                    .split_whitespace()
-                    .next()?
-                    .parse::<u64>()
-                    .ok()
-                    .map(|kb| kb * 1024)
-            })
-        });
-    let total = fs::read_to_string("/proc/meminfo").ok().and_then(|info| {
-        info.lines().find_map(|line| {
-            line.strip_prefix("MemTotal:")?
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-                .map(|kb| kb * 1024)
-        })
-    });
-    (used, total)
-}
-
-fn storage() -> (Option<u64>, Option<u64>) {
-    let Ok(output) = Command::new("df").args(["-kP", "/"]).output() else {
-        return (None, None);
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let Some(line) = stdout.lines().nth(1) else {
-        return (None, None);
-    };
-    let mut fields = line.split_whitespace();
-    let total = fields
-        .nth(1)
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(|kb| kb * 1024);
-    let used = fields
-        .next()
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(|kb| kb * 1024);
-    (used, total)
-}
-
-#[cfg(test)]
-mod health_tests {
-    #[test]
-    fn health_snapshot_has_stable_fields() {
-        let value = super::health_snapshot();
-        for field in [
-            "status",
-            "service",
-            "uptime_seconds",
-            "memory",
-            "storage",
-            "requests_total",
-            "requests_by_endpoint",
-            "process",
-        ] {
-            assert!(value.get(field).is_some(), "missing health field {field}");
-        }
-        assert_eq!(value["status"], "ok");
-    }
-}
 /// It can work: its database answers, and it is not about to stop. Other services do not count.
 async fn readyz(State(app): State<App>) -> Response {
     let database = async {
@@ -643,7 +520,7 @@ async fn meta(State(app): State<App>) -> Json<Value> {
         .inspect_err(|e| tracing::warn!(error=%e,"the Accounts sign-in address is unknown"))
         .ok();
     Json(
-        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/openapi.json"),"telemetry":false}),
+        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/v1/openapi.json"),"telemetry":false}),
     )
 }
 /// A company that runs its own Accounts sets only its backend; the sign-in page is read from there.
@@ -977,12 +854,11 @@ async fn serve() -> anyhow::Result<()> {
     tokio::spawn(live::listen_changes(state.clone()));
     let stopping = state.clone();
     let router = Router::new()
-        .route("/health", get(health))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/meta", get(meta))
+        .route("/v1/meta", get(meta))
         .route(
-            "/openapi.json",
+            "/v1/openapi.json",
             get(|| async {
                 (
                     [("Content-Type", "application/json")],
@@ -1016,7 +892,7 @@ async fn serve() -> anyhow::Result<()> {
                     axum::http::header::CONTENT_DISPOSITION,
                 ]),
         )
-        .route("/dev/outbox", get(api::dev_outbox))
+        .route("/v1/dev/outbox", get(api::dev_outbox))
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response
@@ -1028,7 +904,6 @@ async fn serve() -> anyhow::Result<()> {
         ))
         // JSON only, matching the site proxy; logo uploads read the raw body with their own cap.
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
-        .layer(axum::middleware::from_fn(count_requests))
         .with_state(state);
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
     let listener = tokio::net::TcpListener::bind(&bind).await?;

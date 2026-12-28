@@ -3,19 +3,19 @@ use crate::live::log_of_member;
 use std::collections::BTreeSet;
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/auth/{kind}", post(auth))
-        .route("/me", get(me))
-        .route("/orgs", get(me).post(create))
-        .route("/creations/status", get(creation_status))
-        .route("/orgs/availability/{org}", get(available))
-        .route("/orgs/{org}", get(show).patch(update))
-        .route("/orgs/{org}/actions", post(action))
-        .route("/orgs/{org}/logs", get(logs))
-        .route("/orgs/{org}/publishing-policy", get(publishing_policy))
-        .route("/invites/{id}", get(invite))
-        .route("/invites/{id}/{answer}", post(answer_invite))
-        .route("/apps", get(apps))
-        .route("/reports", post(report))
+        .route("/v1/auth/{kind}", post(auth))
+        .route("/v1/me", get(me))
+        .route("/v1/orgs", get(me).post(create))
+        .route("/v1/creations/status", get(creation_status))
+        .route("/v1/orgs/availability/{org}", get(available))
+        .route("/v1/orgs/{org}", get(show).patch(update))
+        .route("/v1/orgs/{org}/actions", post(action))
+        .route("/v1/orgs/{org}/logs", get(logs))
+        .route("/v1/orgs/{org}/publishing-policy", get(publishing_policy))
+        .route("/v1/invites/{id}", get(invite))
+        .route("/v1/invites/{id}/{answer}", post(answer_invite))
+        .route("/v1/apps", get(apps))
+        .route("/v1/reports", post(report))
 }
 pub(super) async fn lock_operation(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1343,7 +1343,7 @@ async fn apps(
     let r = app
         .http
         .get(format!(
-            "{}/apps",
+            "{}/v1/apps",
             app.config.apps_url.trim_end_matches('/')
         ))
         .query(&[("q", q.get("q").map(String::as_str).unwrap_or(""))])

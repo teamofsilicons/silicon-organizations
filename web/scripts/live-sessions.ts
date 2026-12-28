@@ -47,7 +47,7 @@ try {
   assert.notEqual(ids[0], ids[1]);
   checks.push("two real browser views open distinct Ting sessions on the backend with tickets from the site");
   const createTeam = async (name: string) => {
-    const response = await fetch(`http://localhost:8660/orgs/${state.org}/actions`, {
+    const response = await fetch(`http://localhost:8660/v1/orgs/${state.org}/actions`, {
       method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${state.founder.access_token}`,"Idempotency-Key":crypto.randomUUID()},
       body:JSON.stringify({action:"team_create",name}),
     });

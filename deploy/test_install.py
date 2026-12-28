@@ -41,7 +41,7 @@ class InstallTest(unittest.TestCase):
             with patch.object(installer, 'P', side_effect=fake_path), patch.object(installer, 'run', side_effect=fake_run), patch.object(installer, 'sql', return_value='1'), patch.object(installer, 'wait_ready'), patch.object(installer.os, 'geteuid', return_value=0), patch.object(installer.pwd, 'getpwnam'), patch.object(installer.subprocess, 'check_output', return_value=json.dumps({'SecretString': json.dumps(value)}).encode()), patch.object(sys, 'argv', args):
                 installer.main()
             config = (root / 'etc/organizations-caddy/Caddyfile').read_text()
-            self.assertIn('@api path /* /healthz /readyz', config)
+            self.assertIn('@api path /v1/* /healthz /readyz', config)
             self.assertIn('\nbackend.organizations.teamofsilicons.com {\n', config)
             self.assertEqual(config.count('reverse_proxy'), 1)
             self.assertFalse((root / 'etc/organizations/web.env').exists())
