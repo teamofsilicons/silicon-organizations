@@ -17,12 +17,15 @@ Replace `{app}` with the exact Accounts app ID, such as `briefcase`, `write`,
 | `GET /v1/integrations/{app}/me` | `account_uuid`, direct `organizations` with capabilities, `groups` and `share_targets` |
 | `GET /v1/integrations/{app}/orgs/{org}` | Current role-filtered organization, visible members, teams and capabilities |
 | `POST /v1/integrations/{app}/orgs/{org}/actions` | An existing organization action with `Idempotency-Key` |
+| `GET /v1/integrations/{app}/publishing` | The account's organizations with its publishing permissions |
+| `GET /v1/integrations/{app}/publishers/{org}` | `org_id` and `name` of any organization |
+| `GET /v1/integrations/{app}/orgs/{org}/publishing-policy` | Publishing grants, for owners and admins |
+| `POST /v1/integrations/{app}/orgs/{org}/publishing-policy/validate` | Check a resource's access policy before saving it |
 
 The token must belong to both the selected account and the app in the path.
 A Write token cannot be used on the Briefcase route by changing a header, query
-parameter or JSON field. The ordinary `/v1/orgs` and `/v1/auth/*` routes still
-use Organizations sessions. `/v1/integrations/briefcase/*` remains compatible
-with the Briefcase integration.
+parameter or JSON field. The ordinary `/v1/orgs` routes need a token issued for
+Organizations.
 
 Organizations uses the official Accounts client to verify the bearer token
 through live `/v1/userinfo` on each request, with redirects disabled and a
@@ -61,8 +64,8 @@ permanent authorization.
 
 The integration supports `update`, `team_create`, `team_update`, `team_delete`,
 `team_member_add`, `team_member_remove`, `team_admin_set`, `admin_set`,
-`member_update`, `invite`, `invite_cancel`, `invite_resend`, `member_remove`
-and `policy_update`. Use the same action bodies documented in the ordinary API.
+`member_update`, `invite`, `invite_cancel`, `invite_resend`, `member_remove`,
+`policy_update` and `publishing_policy_update`. Use the same action bodies documented in the ordinary API.
 Owners, admins, team admins and members retain their existing permissions.
 
 Organization creation, credential issuance/rotation/linking, ownership
@@ -94,10 +97,7 @@ Keep refreshing the token through the original app's Accounts session. The
 Organizations client does not store refresh credentials or sign into a second
 app. The CLI bundles this guide at `silicon-organizations docs integrations`.
 
-## Verification and rollout
-
-Deploy the Organizations API before deploying apps that call these routes.
-Each app still needs to call this integration and display the returned context in its own UI.
+## Test
 
 Run with a dedicated local test database:
 

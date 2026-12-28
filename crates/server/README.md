@@ -26,7 +26,7 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | `src/links.rs` | The links saved with an organization: kept as they are, shown with today's addresses |
 | `src/logos.rs` | Logo uploads: decoded, scaled and saved again as PNG |
 | `src/live.rs` | Live updates: a stream that says "something changed", never what. A browser opens it with a ticket that works once |
-| `src/worker.rs` | Runs every two seconds: sends saved messages, reads Accounts events, ends old votes, removes unused logos. Several servers share this work |
+| `src/worker.rs` | Every two seconds: sends saved messages, reads Accounts events, ends old votes. Every hour: removes unused logos. Several servers share this work |
 | `src/notifications.rs` | Names of the notification types sent through Ting |
 
 ### How a browser is signed in
@@ -39,7 +39,7 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 
 Cookies count only for our own page: a change needs `Origin` to be exactly `SILICON_ORGANIZATIONS_URL`, and only that origin gets `Access-Control-Allow-Credentials`. `/v1/integrations/*` and `/v1/auth/*` never look at the cookie.
 
-Every address and answer is in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. `/healthz` and `/health` say that the service runs, `/readyz` that its database answers.
+The routes for the site, Interfaces and the command line are in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. The ones for other apps are in [`docs/app-integrations.md`](../../docs/app-integrations.md); `/v1/session/*` is only for our site and described above. `/healthz` and `/health` say that the service runs, `/readyz` that its database answers.
 
 ## Run and test
 
@@ -55,7 +55,7 @@ Without `ORGANIZATIONS_TEST_DATABASE_URL` the database tests pass without checki
 
 ## Settings and addresses
 
-Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoints.rs). Settings are read in `main()` in `src/main.rs`; examples are in [`.env.example`](../../.env.example).
+Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoints.rs). Settings are read in `serve()` in `src/main.rs`; examples are in [`.env.example`](../../.env.example).
 
 | Setting | What it is |
 | --- | --- |
@@ -76,15 +76,15 @@ Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoint
 
 ## Where data is kept
 
-PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, `browser_sessions` holds the sign-ins of our site, and `live_tickets` holds unused tickets for a few seconds.
+PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, `browser_sessions` holds the sign-ins of our site, and `live_tickets` holds unused tickets for 30 seconds.
 
 ## Things that surprise people
 
 - Some saved answers hold a Silicon's new key, so they are encrypted with `ORGANIZATIONS_SESSION_KEY`. A new key makes them unreadable, and signs everybody out of the site. So does another Accounts address.
 - A failed notification never undoes a change. It stays in `outbox` and is tried again.
-- Live updates stop after five minutes on purpose; the caller opens a new one.
+- Live updates stop after four to five minutes on purpose; the caller opens a new one.
 - A logo is saved as a full link with the address from before the backend had its own. `src/links.rs` shows it with `SILICON_ORGANIZATIONS_BACKEND_URL`. Read and save organizations only through it: an older version deletes logos whose link it does not know.
 - Several servers can run at once. [How, and what to know](../../deploy/pods/README.md).
 - Any website may call the API with a token of its own, as standalone Interfaces do. Cookies work only for our own page.
-- Accounts is asked once about each token, at every request. Its `actor` answer already proves what `introspect` would: signature, app, live sign-in and active account. Nothing is remembered between requests, so a revoked token stops at once.
+- Accounts is asked once about each token, at every request. Its `actor` answer proves the signature, the app, a live sign-in and an active account. Nothing is remembered between requests, so a revoked token stops at once.
 - The form of an invitation arrives with `Origin: null` when it came through the site's redirect. Then the `Referer`, which no other site can make up, must be Accounts.

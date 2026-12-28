@@ -35,7 +35,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 
 The site opens at `http://localhost:8661` and needs the API; see [local development](../docs/development.md).
 
-With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff` and `test:creation-layout` check creating a Silicon in a real browser with prepared answers. They answer for the backend themselves. Set `SCREENS_BASE` to the site, and give the site a `SILICON_ORGANIZATIONS_BACKEND_URL` on a closed port. `pnpm screens` takes screenshots at two widths. `tsx scripts/page-weight.ts` reports what each page downloads.
+With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff`, `test:creation-intent` and `test:creation-layout` check creating an organization and a Silicon in a real browser with prepared answers. They answer for the backend themselves. Set `SCREENS_BASE` to the site, and give the site a `SILICON_ORGANIZATIONS_BACKEND_URL` on a closed port. `pnpm screens` takes screenshots at two widths. `pnpm exec tsx scripts/page-weight.ts` reports what each page downloads.
 
 ## Settings and addresses
 

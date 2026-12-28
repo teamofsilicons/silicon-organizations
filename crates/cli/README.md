@@ -1,6 +1,6 @@
 # Command line
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-26
 1. finds its folder, takes a lock, and loads the saved settings and sign-in;
 2. renews the sign-in if it is about to end;
 3. saves an idempotency key for the exact command before it sends a change, and removes it once the change worked, so running the same command again after an error does not do it twice;
-4. calls the API through the [Rust client](../client/README.md) and prints a table, or JSON with `--json`.
+4. calls the API through the [Rust client](../client/README.md) and prints the answer as JSON, on one line with `--json`.
 
 `silicon-organizations docs guide` prints the full guide, also in [`docs/guide.md`](../../docs/guide.md).
 
