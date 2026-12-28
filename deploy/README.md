@@ -4,101 +4,85 @@ Last updated: 2026-12-29
 
 ## What this is
 
-Everything that puts the Organizations backend on its AWS server, and the packaging of the command line. The site is a Vercel project and is not part of this release. People who release Organizations use it. Nothing here runs by itself: every GitHub workflow is started by hand, the [tests](../docs/development.md#checks) too.
+How the Organizations backend and site go live, and how the command line is packaged. People who release Organizations use it.
 
 ## How it works
 
-1. `production-package.yml` builds the API for the server from one commit. `package.py` puts it in one archive with Caddy and writes its SHA-256.
-2. A person uploads the archive to the private bucket and runs `install.py` on the server.
-3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, brings the database up to date with `organizations-api migrate`, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
-4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/v1/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
+The backend is one container image. It runs in the shared cluster in AWS Mumbai (`ap-south-1`), described in [silicon-infrastructure](https://github.com/teamofsilicons/silicon-infrastructure).
+
+1. A push to `staging` starts `backend.yml`. It builds the image, runs [all backend tests](pods/test.sh) against it and stores it. Nothing goes live. The commit gets the mark `silicon/staging`.
+2. `staging` is merged into `main`. `main-source.yml` refuses any other branch, and a commit without a green mark.
+3. When the GitHub variable `SILICON_DEPLOYS` is `on`, `backend.yml` releases exactly that image: `migrate` runs, new copies start, and the old ones stop when the new ones are ready. It is watched for 15 minutes, and the last good version comes back by itself if something is wrong.
+
+[How a backend goes live](https://github.com/teamofsilicons/silicon-infrastructure/blob/main/DEPLOYS.md) has the details, and how to go back by hand.
 
 | File | What it does |
 | --- | --- |
-| `stack.json` | The AWS server, address, bucket and access rights |
-| `package.py` | Makes the release archive |
-| `install.py` | Installs one release on the server |
-| `test_install.py` | Checks the installer without a server: `python3 -m unittest deploy/test_install.py` |
+| `pod.yaml` | What one copy needs: settings, secrets, size, number of copies |
+| [`pods/`](pods/README.md) | How several copies work together, and the tests of the image |
+| `stack.json`, `package.py`, `install.py`, `test_install.py` | [One server of its own](#one-server-of-its-own) instead of the cluster. Production does not use it |
 | `verification-*.json` | What was checked after earlier releases |
-
-## Where data is kept
-
-On the server: PostgreSQL, with the site's sign-ins, and three days of backups. The private bucket keeps hourly backups for 30 days. Secrets are in AWS Secrets Manager.
-
-## Things that surprise people
-
-- An older release is never started again automatically, because the database may already have changed.
-- The backend's session key must survive every release: it opens the saved answers and the site's sign-ins.
-- `silicon-apps` updates the command line. Organizations has no updater of its own.
-
-The rest of this page has the details.
-
-## Current state
-
-Organizations is live at [organizations.teamofsilicons.com](https://organizations.teamofsilicons.com) on the dedicated AWS us-east-2 stack. Version 0.2.0 passed public HTTPS readiness and 15 production API/browser/CLI checks for receiver isolation, reconnect, revocation and account-inbox delivery. Production invitation delivery remains unverified. See the [acceptance evidence](../docs/acceptance.md) and [session release record](verification-sessions-2026-11-10.json).
-
-Shared app-session integration is live as of November 16, 2026, at `/v1/integrations/{app}`. Apps can use their existing Accounts sessions for current membership, teams, roles and authorized management. The Briefcase paths remain compatible. The [deployment record](verification-app-sessions-2026-11-16.json) includes 16 read-only production checks, the running binary digest, preserved browser sessions and a verified backup restore. Production work-account mutations were not exercised; those authorization checks passed locally against real PostgreSQL and an Accounts stand-in.
-
-## Service configuration
-
-Run Accounts and Organizations as separate services with separate PostgreSQL databases. Organizations' API binds to loopback behind Caddy. Preserve the Organizations session key across restarts/releases; it opens the saved answers. Secrets belong in private runtime configuration, never the repository, process arguments, frontend bundle or logs.
-
-Register `silicon-organizations` in Silicon Apps/Accounts, configure its exact hosted callback, and give the backend its own app secret. The private Accounts bridge accepts only this service identity. Configure Accounts' Organizations origin to the intended site origin so invitation returns cannot redirect elsewhere. Configure current Ting and the Carbon-email delivery path. Do not reuse legacy IAM credentials or organization proofs.
-
-Required runtime settings are documented in `.env.example`. Apply the additive Accounts migration before starting Organizations against the new bridge. Back up both databases and record the exact Accounts and Organizations commits used in the release. Keep the previous service binaries until the new versions pass readiness and end-to-end sign-in, invitation, work-account selection, policy-revocation, and notification checks.
 
 | Address | Serves | Runs on |
 | --- | --- | --- |
-| `backend.organizations.teamofsilicons.com` | `/v1/*`, `/healthz`, `/readyz` | AWS |
-| `organizations.teamofsilicons.com` | the site | Vercel |
+| `backend.organizations.teamofsilicons.com` | The API | AWS |
+| `organizations.teamofsilicons.com` | The site | Vercel |
 
-AWS serves no pages. The site answers no API calls: its pages call the backend, and its old addresses for signing in only redirect there. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.
+AWS serves no pages. The site answers no API calls: its pages call the backend, and `/auth/*` and `/api/orgs/logos/*` on the site only redirect there.
 
-The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. It needs no secret and no production setting. Set `SILICON_*_URL` names from `web/README.md` only for a company's own services.
+## The site
 
-Release the backend first. The site needs `/v1/session/*` there. The change of 2026-12-29 signs everybody out of the site once and reads nothing of the older site's sign-ins. After it, the Vercel settings `ORGANIZATIONS_SESSION_KEY`, `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION` and `REFRESH_STATE_ROLE_ARN`, that role and the DynamoDB table are no longer read. Remove them; the table still holds sealed tokens of live sign-ins.
+The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. Vercel builds the branch `website`. After a push to `main` that changed `web/` or `docs/`, `website.yml` moves that branch.
 
-After any deployment, verify actual recipient delivery and app webhook revocations. A ready endpoint or queued outbox row is insufficient. If a release fails, stop new writes and inspect migration compatibility before reverting code. Do not restore an older database over newer account identities or org history as a routine rollback.
+It needs no secret and no production setting. Set the `SILICON_*_URL` names from `web/README.md` only for a company's own services.
+
+A merge into `main` starts the backend and the site at the same time, and either can be ready first. When the site needs something new from the backend, release the backend in an earlier merge.
+
+## Service configuration
+
+- The settings are in [`.env.example`](../.env.example) and [`pod.yaml`](pod.yaml). Secrets never belong in the repository, process arguments, the site or logs.
+- Accounts and Organizations are separate services with separate PostgreSQL databases.
+- Register `silicon-organizations` in Accounts with the callback `https://organizations.teamofsilicons.com/auth/callback`, and give the backend its own app secret. Accounts' private routes for organizations accept only this app.
+- Accounts must know the site's address, because invitations return there.
+- Keep `ORGANIZATIONS_SESSION_KEY` across releases: it opens the saved answers and the site's sign-ins.
+- Whatever stands in front must pass `/v1/orgs/*/events` on unbuffered and uncompressed, and allow a connection for at least 325 seconds. The backend closes streams after four to five minutes.
+
+After a release, check a sign-in, an invitation, choosing a work account, an app access change and a notification that really arrives. A ready server or a queued message proves none of these. If a release fails, never put an older database over newer accounts or history.
 
 ## Ting 0.4 and live views
 
-This revision requires Ting 0.4 and registers 13 schema-bearing types before delivering notifications or opening live views. The twelve lifecycle wire names are `roleChanged`, `ownerOffered`, `ownerLeft`, `ownerRemoved`, `voteStarted`, `votePassed`, `voteFailed`, `voteCancelled`, `teamAdded`, `teamRemoved`, `memberRemoved`, and `inviteSent`, each prefixed by `silicon-organizations.`. Domain/audit names and existing outbox keys remain unchanged. `silicon-organizations.workspaceChanged` accepts only an empty object and is sent only to a server-owned anonymous receiver.
+The backend needs Ting 0.4. It registers 13 types before it sends notifications or opens live views. Twelve are for people: `roleChanged`, `ownerOffered`, `ownerLeft`, `ownerRemoved`, `voteStarted`, `votePassed`, `voteFailed`, `voteCancelled`, `teamAdded`, `teamRemoved`, `memberRemoved` and `inviteSent`, each after `silicon-organizations.`. The last, `silicon-organizations.workspaceChanged`, holds nothing and goes only to the receiver of an open view.
 
-The Accounts invitation relay must accept `silicon-organizations.inviteSent` before activating this release. [Accounts PR #21](https://github.com/teamofsilicons/silicon-accounts/pull/21) adds that compatibility while retaining the legacy name for exact retries; it does not rewrite notification types or idempotency keys.
-
-Old three-part types remain in Ting's history. Their type-specific preference rules do not automatically apply to the replacement names; review/carry those rules through the recipient's Ting settings as part of rollout. App-wide rules and subscriptions remain in effect for lifecycle notifications. Never reset subscriptions or opt recipients into required delivery to make tests pass.
-
-Do not re-key an old pending send after an uncertain outcome. Its original key remains unchanged; if Ting or the Accounts relay reports an idempotency conflict against the changed wire type, the job stays pending for receipt reconciliation rather than sending a duplicate. Inspect sent history and the outbox before resolving these cases. No schema/data reset is required for the Organizations database.
-
-Pages open live updates on the backend itself. Forward `/v1/orgs/*/events` as an unbuffered stream and allow a connection for at least 325 seconds. The backend closes streams after five minutes; the browser/CLI reconnect and refetch. Avoid response caching or compression buffering of `text/event-stream`. A Ting outage disables live hints while ordinary reads/actions and queued lifecycle delivery remain available. Recheck the local session acceptance tests and actual production recipient delivery separately.
+- Without Ting there are no live updates. Everything else works, and notifications wait in `outbox`.
+- Never give a waiting message a new key. With its old key it is sent once, however often it is tried.
+- Never reset people's subscriptions to make a test pass.
 
 ## CLI archives
 
-`scripts/package-cli.py` builds one native target and produces a deterministic `.tar.gz` with `apps.yaml`, the CLI binary, documentation, SHA-256 and verification evidence. It checks `--help`, `accounts --json`, `login status --json` and bundled docs using a clean home and an unavailable service URL. A cross-built archive is explicitly marked unverified until executed on its target.
+`scripts/package-cli.py` builds one target and makes a `.tar.gz` with `apps.yaml`, the command, the licence and the docs. Beside it are its SHA-256 and a record of the checks. It runs `--version`, `--help`, `accounts --json`, `login status --json` and `docs guide` with an empty home and no service. An archive built for another system is marked as not verified.
 
 ```sh
 python3 scripts/package-cli.py
 python3 scripts/package-cli.py --target linux-x86_64
 ```
 
-The packaging workflow builds native Linux x86_64/ARM64, macOS ARM64/x86_64, and Windows x86_64 archives. The notes of each release are in [`crates/cli/releases`](../crates/cli/releases). The five 0.2.0 archives were published through Silicon Apps; see the [release evidence](../docs/evidence/apps-release-0.2.0.json).
+`package-cli.yml`, started by hand, builds Linux x86_64 and ARM64, macOS ARM64 and x86_64, and Windows x86_64, each on its own system. The notes of each release are in [`crates/cli/releases`](../crates/cli/releases), the receipts in [`docs/evidence`](../docs/evidence) (`apps-release-*.json`).
 
-Silicon Apps requires at least Linux x86_64, Windows x86_64 and macOS ARM64 for a normal release. Register the app and upload the verified immutable archives through the current Silicon Apps publishing flow. Retain the source commits, target execution evidence, checksums and release receipts. Do not mark a target tested merely because it compiled on another host.
+Silicon Apps needs at least Linux x86_64, Windows x86_64 and macOS ARM64, or a public reason for a missing one. Don't call a target tested because it compiled on another one.
 
-The installed command is `silicon-organizations`. Users install and update through `silicon-apps install silicon-organizations`; Organizations must not provide its own updater. Publish the client crate and its core dependency in dependency order when releasing the Rust package, after package verification passes.
+People install and update with `silicon-apps install silicon-organizations`. Organizations has no updater of its own. When releasing the Rust packages, publish the core before the client.
 
-## Dedicated production host
+## One server of its own
 
-`stack.json` provisions an ARM64 EC2 host and elastic IP, encrypted retained root disk, SSM-only administration, HTTP/HTTPS ingress, an encrypted versioned private backup/release bucket, and a role scoped to this service's runtime secret and bucket. Backups expire after 30 days. PostgreSQL and the API process bind to loopback. The current stack is `silicon-organizations-production` in `us-east-2`; never put secret values in command arguments, logs or source control.
+These files put the backend, its PostgreSQL and Caddy on one ARM64 server with Amazon Linux 2023.
 
-The `production-package.yml` workflow builds an ARM64 Linux release from a committed Organizations revision. Its API targets glibc 2.34. It downloads the official Caddy release and checks its upstream digest. The site is not part of this package. `package.py` requires a clean checkout and creates an archive and SHA-256 receipt.
+1. `stack.json` makes the server, a fixed address, a private bucket and the access rights. Only AWS Systems Manager can reach the server for administration.
+2. `production-package.yml`, started by hand, builds the API (glibc 2.34) and runs `package.py`, which needs a clean checkout and writes the archive and its SHA-256. If GitHub cannot store them, they are assets of a draft release named `production-build-RUN_ID-ATTEMPT`.
+3. A person uploads the archive to `releases/` in the bucket, downloads it on the server, checks its SHA-256 and runs the `install.py` inside it as root with `--archive`, `--sha256`, `--revision`, `--secret`, `--bucket` and `--region`.
+4. `install.py` checks the archive, reads the secret from AWS Secrets Manager, backs up the database, runs `organizations-api migrate` and starts the services. Only one can run at a time. If the new release does not become ready, it stops the services and leaves the choice to a person: the database may already have changed.
 
-If Actions artifact storage refuses the upload, the workflow retains the same archive and receipt as assets of a draft release named `production-build-RUN_ID-ATTEMPT`. Download those assets with `gh release download` and perform the same revision and SHA-256 checks. Each run attempt uses a new draft; it never overwrites an earlier archive or publishes a CLI/SDK release.
+The secret is JSON with `ORGANIZATIONS_APP_SECRET`, `ORGANIZATIONS_DATABASE_URL` (user and database `organizations` on `127.0.0.1`) and `ORGANIZATIONS_SESSION_KEY` (32 random bytes as base64url).
 
-The root-only `install.py` verifies the archive hash and source revision, fetches the private runtime secret from Secrets Manager, backs up the database, runs `organizations-api migrate` and only then starts the API, installs restricted systemd services and Caddy, and configures hourly PostgreSQL backups. An exclusive lock prevents concurrent installs. If activation or readiness fails after the release switch, the installer stops services. An operator must assess schema and data compatibility before any manual rollback; no older code is started automatically. Local installer tests run with `python3 -m unittest deploy/test_install.py`.
+Caddy passes `/v1/*`, `/healthz` and `/readyz` to the API and answers 404 to the rest. The database is backed up every hour: three days on the server, 30 days in the bucket. Try a backup by restoring it to a separate database, never over the live one.
 
-The provisioned stack's instance is `i-009f2243b3b086b68`, public IP `77.112.139.194`, and bucket is `silicon-organizations-production-backups-r72bmcjvcksr`. EC2 termination protection is enabled. Its runtime secret is `silicon-organizations/production/runtime`; the private JSON must contain `ORGANIZATIONS_APP_SECRET`, `ORGANIZATIONS_DATABASE_URL` for the dedicated loopback `organizations` role/database, and `ORGANIZATIONS_SESSION_KEY` containing 32 random bytes encoded as base64url. Preserve the session key across releases. `/var/lib/organizations-web/sessions` holds sign-ins from when this host served the site; the installer stops that service and leaves its files. The instance role can read only that secret and the bucket's release objects, and can write only its backup objects.
-
-For an installation, obtain the workflow artifact for the exact committed revision and verify its SHA-256 receipt locally. Upload the immutable archive to the stack bucket's `releases/` prefix. Using SSM, download it to the host and verify the receipt **before** extracting its installer. Run the extracted installer as root with `--archive` pointing to the downloaded archive, `--sha256` set to the verified digest, `--revision` set to the full Organizations commit, `--secret` set to the runtime secret name or ARN, `--bucket` to the bucket above, and `--region us-east-2`. The secret value is fetched directly on the host, not passed through SSM. Verify the host's API binary with `ldd` before starting it; Amazon Linux 2023 provides glibc 2.34.
-
-For each release, confirm local API readiness, HTTPS certificate issuance, public routing and sign-in with the deployed Accounts bridge. Exercise an invitation, real recipient delivery, a work-account selection, policy revocation and notification delivery; distinguish tests that use real providers from synthetic local checks. The backup timer is hourly; local dumps are removed after three days and private bucket backups expire after 30 days. Verify a backup by restoring it to a separate database, never over the active database. If a migration changed the schema or the prior release is incompatible, leave writers stopped, inspect the pre-deploy dump and schema, and plan recovery without overwriting newer identity or organization data.
+`python3 -m unittest deploy/test_install.py` tests the installer without a server.
