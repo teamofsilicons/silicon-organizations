@@ -131,7 +131,7 @@ async function main() {
                 },
               },
         );
-      } else if (path === recipient.pfp_url) {
+      } else if (path === recipient.pfp_url.slice("/v1".length)) {
         await route.fulfill({
           contentType: "image/png",
           body: Buffer.from(

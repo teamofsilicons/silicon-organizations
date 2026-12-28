@@ -643,7 +643,7 @@ async fn meta(State(app): State<App>) -> Json<Value> {
         .inspect_err(|e| tracing::warn!(error=%e,"the Accounts sign-in address is unknown"))
         .ok();
     Json(
-        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/openapi.json"),"telemetry":false}),
+        json!({"app_id":APP_ID,"accounts_url":accounts_pages,"accounts_backend_url":app.config.accounts_url,"public_url":pages,"backend_url":backend,"version":env!("CARGO_PKG_VERSION"),"docs_url":format!("{pages}/docs"),"interface_api_documentation_url":format!("{pages}/docs/interfaces"),"openapi_url":format!("{backend}/v1/openapi.json"),"telemetry":false}),
     )
 }
 /// A company that runs its own Accounts sets only its backend; the sign-in page is read from there.
@@ -982,7 +982,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/readyz", get(readyz))
         .route("/v1/meta", get(meta))
         .route(
-            "/openapi.json",
+            "/v1/openapi.json",
             get(|| async {
                 (
                     [("Content-Type", "application/json")],

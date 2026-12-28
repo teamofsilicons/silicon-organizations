@@ -80,7 +80,7 @@ def prepare():
             "owner_email": "orgs-fixture@example.test", "secret": cfg[key], "status": "active",
             "signin_defaults": {"methods": {"email": True, "phone": True, "google": True, "apple": True},
                 "required_fields": [], "optional_fields": ["email"], "allow_signup": True,
-                "redirect_uris": [f"http://localhost:{port}/auth/callback"],
+                "redirect_uris": [f"http://localhost:{port}/auth/callback", f"http://localhost:{port}/v1/session/callback"],
                 "allowed_origins": [f"http://localhost:{port}"]}})
     private_json(DEV / "apps.json", {"version": 1, "apps": apps})
     print("Local databases and private app fixture file are ready.")

@@ -77,9 +77,9 @@ impl OrganizationsClient {
         body: Option<&Value>,
         key: Option<&str>,
     ) -> Result<Value> {
-        if !path.starts_with("/") || path.contains("internal") || path.starts_with("//") {
+        if !path.starts_with("/v1/") || path.contains("internal") || path.starts_with("//") {
             return Err(Error::Api(DomainError::invalid(
-                "Only public Organizations paths can be requested.",
+                "Only public /v1/ Organizations paths can be requested.",
             )));
         }
         let url = self.base.join(path.trim_start_matches('/'))?;
@@ -172,7 +172,7 @@ impl OrganizationsClient {
         let content_type = logo_content_type(bytes)?;
         let mut request = self
             .http
-            .post(self.base.join("logos")?)
+            .post(self.base.join("v1/logos")?)
             .header("Content-Type", content_type)
             .header("Idempotency-Key", key)
             .body(bytes.to_vec());
@@ -193,7 +193,7 @@ impl OrganizationsClient {
         let org = silicon_organizations_core::handle(org).map_err(Error::Api)?;
         let mut request = self
             .http
-            .get(self.base.join(&format!("orgs/{org}/events"))?)
+            .get(self.base.join(&format!("v1/orgs/{org}/events"))?)
             .header("Accept", "text/event-stream")
             .timeout(std::time::Duration::from_secs(325));
         if let Some(token) = &self.token {

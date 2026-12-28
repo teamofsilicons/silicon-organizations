@@ -448,8 +448,8 @@ def wait_until_ready(seconds=90):
 
 def templates():
     """All calls of the API: the ones in openapi.json and the ones for other apps."""
-    described = good(call("GET", "/openapi.json")).json["paths"]
-    calls = [(method.upper(), path) for path, methods in described.items() for method in methods
+    described = good(call("GET", "/v1/openapi.json")).json["paths"]
+    calls = [(method.upper(), "/v1" + path) for path, methods in described.items() for method in methods
              if method in ("get", "post", "patch", "put", "delete")]
     root = "/v1/integrations/{app}"
     return calls, [("GET", f"{root}/me"), ("GET", f"{root}/publishing"), ("GET", f"{root}/publishers/{{org}}"),

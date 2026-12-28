@@ -152,7 +152,7 @@ export function AccountAvatar({
       name={person.display_name || person.id || "Account"}
       src={
         photo?.startsWith("/v1/contacts/photos/")
-          ? photo.replace("/", "/api/orgs/")
+          ? photo.replace("/v1/", "/api/orgs/")
           : photo
       }
       className={person.id?.startsWith("si:") ? styles.silicon : undefined}

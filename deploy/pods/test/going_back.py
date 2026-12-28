@@ -11,7 +11,7 @@ from api import png, upload
 from lib import BACKEND, DATABASE, PAGES, RESULT, Database, Live, Org, call, check, good, near, saved, unique, until
 
 STATE, COUNTS = Path("/tmp/state"), Path("/tmp/counts.json")
-OLD_LINK, NEW_LINK = f"{PAGES}/api/orgs/v1/logos/", f"{BACKEND}/v1/logos/"
+OLD_LINK, NEW_LINK = f"{PAGES}/api/orgs/logos/", f"{BACKEND}/v1/logos/"
 
 
 def kept():

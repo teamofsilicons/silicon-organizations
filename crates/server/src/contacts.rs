@@ -87,6 +87,7 @@ impl<'a> Book<'a> {
         let mut url = self.app.config.contacts_url.clone();
         url.path_segments_mut()
             .map_err(|_| unavailable())?
+            .extend(["v1"])
             .extend(segments);
         let mut request = self.app.http.request(method, url).query(query).header(
             "Authorization",

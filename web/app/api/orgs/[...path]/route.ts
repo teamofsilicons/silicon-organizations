@@ -19,9 +19,12 @@ async function proxy(request: Request, context: Context) {
       { error: { message: "This endpoint is unavailable in the browser." } },
       { status: 404 },
     );
-  // Older saved logo links may still include the removed version segment.
-  if (request.method === "GET" && path[0] === "v1" && path[1] === "logos" && path.length === 3)
-    return Response.redirect(new URL(`/v1/logos/${path[2]}`, organizationsBackend()), 307);
+  // The backend serves logos now. Other apps may have saved a link to one from before.
+  if (request.method === "GET" && path[0] === "logos" && path.length === 2)
+    return Response.redirect(
+      new URL(`/v1/logos/${path[1]}`, organizationsBackend()),
+      307,
+    );
   if (!["GET", "HEAD"].includes(request.method) && !sameOrigin(request))
     return Response.json(
       {

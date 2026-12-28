@@ -14,7 +14,7 @@ export async function preload(org?: string) {
     const token = await accessToken();
     if (!token) return null;
     const read = async (path: string) => {
-      const response = await fetch(`${organizationsBackend()}${path}`, {
+      const response = await fetch(`${organizationsBackend()}/v1${path}`, {
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,

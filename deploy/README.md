@@ -11,7 +11,7 @@ Everything that puts the Organizations backend on its AWS server, and the packag
 1. `production-package.yml` builds the API for the server from one commit. `package.py` puts it in one archive with Caddy and writes its SHA-256.
 2. A person uploads the archive to the private bucket and runs `install.py` on the server.
 3. `install.py` checks the archive, reads the secrets, backs up the database, switches to the new release, brings the database up to date with `organizations-api migrate`, and restarts the services. If the new release does not become ready, it stops the services and leaves the choice to a person.
-4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
+4. Caddy answers only `backend.organizations.teamofsilicons.com`. `/v1/*`, `/healthz` and `/readyz` go to the API; anything else is "not found".
 
 | File | What it does |
 | --- | --- |
@@ -49,7 +49,7 @@ Required runtime settings are documented in `.env.example`. Apply the additive A
 
 | Address | Serves | Runs on |
 | --- | --- | --- |
-| `backend.organizations.teamofsilicons.com` | `/*`, `/healthz`, `/readyz` | AWS |
+| `backend.organizations.teamofsilicons.com` | `/v1/*`, `/healthz`, `/readyz` | AWS |
 | `organizations.teamofsilicons.com` | the site | Vercel |
 
 AWS serves no pages, and the site answers no API calls. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.

@@ -1,6 +1,6 @@
 # Build an Interface with Silicon Organizations
 
-Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://backend.organizations.teamofsilicons.com`. [Download the OpenAPI contract](https://backend.organizations.teamofsilicons.com/openapi.json). `organizations.teamofsilicons.com` serves only the site, not the API.
+Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://backend.organizations.teamofsilicons.com/v1`. [Download the OpenAPI contract](https://backend.organizations.teamofsilicons.com/v1/openapi.json). `organizations.teamofsilicons.com` serves only the site, not the API.
 
 ## Sign in and select an account
 
@@ -9,7 +9,7 @@ Configure the Interface with the Organizations app ID and a registered callback 
 After Accounts sign-in, read `apps["silicon-organizations"].access_token`. Send it in the `Authorization: Bearer` header. A standalone browser can call the API with CORS and omitted cookies. An Interface backend can make the same requests.
 
 ```js
-const base = "https://backend.organizations.teamofsilicons.com";
+const base = "https://backend.organizations.teamofsilicons.com/v1";
 const token = session.apps["silicon-organizations"].access_token;
 const headers = { Authorization: `Bearer ${token}` };
 const response = await fetch(`${base}/me`, { headers, credentials: "omit" });

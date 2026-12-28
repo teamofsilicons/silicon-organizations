@@ -110,7 +110,7 @@ def public():
     meta = good(call("GET", "/v1/meta"))
     check("meta names the app and both addresses",
           meta["app_id"] == APP and PAGES in str(meta.json) and BACKEND in str(meta.json), meta)
-    openapi = good(call("GET", "/openapi.json"))
+    openapi = good(call("GET", "/v1/openapi.json"))
     check("the API description is served", str(openapi["openapi"]).startswith("3.") and len(openapi["paths"]) > 20)
     apps = good(call("GET", "/v1/apps?q=brief"))
     check("app suggestions come from Apps", "briefcase" in str(apps.json) and "silicon-cells" not in str(apps.json), apps)
