@@ -1,8 +1,8 @@
 # From a change of the backend to production. How it goes live: DEPLOYS.md in teamofsilicons/silicon-infrastructure.
-#   A pull request: lint and all Rust tests, and next to them the shared check, which builds the image and runs all
-#   backend tests against it (deploy/pods/test.sh). No secret is used. Its branch needs no other tests, next/pods too.
-#   A push to main: lint and all Rust tests, then the shared deploy workflow. It builds and tests the image first, and
-#   deploys only when SILICON_DEPLOYS=on.
+#   A pull request into staging: lint and all Rust tests, and next to them the shared check, which builds the image and
+#   runs all backend tests against it (deploy/pods/test.sh). No secret is used.
+#   A push to staging: lint and all Rust tests, and next to them the shared deploy workflow, which builds and tests the
+#   image and stores it. A push to main: that workflow releases the same image, only when SILICON_DEPLOYS=on.
 # The website is checked in tests.yml, by hand.
 name: Backend
 

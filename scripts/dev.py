@@ -132,7 +132,7 @@ def start_ting():
     source = Path(os.environ.get("SILICON_TING_DIR", DEV / "ting-sessions"))
     binary = source / "target/debug/ting-server"
     if not binary.exists():
-        raise RuntimeError("Build current Accounts-compatible Ting in .dev/ting-acceptance first; see docs/development.md.")
+        raise RuntimeError("Build current Accounts-compatible Ting in .dev/ting-sessions first; see docs/development.md.")
     env = {**os.environ, "TING_BIND": "127.0.0.1:8662", "TING_DATABASE_PATH": str(DEV / "ting.sqlite"),
         "TING_ENCRYPTION_KEY": cfg["ting_encryption_key"], "TING_ACCOUNTS_APP_SECRET": cfg["ting_secret"],
         "TING_ACCOUNTS_URL": "http://localhost:8650", "TING_APPS_URL": "http://localhost:8656",
