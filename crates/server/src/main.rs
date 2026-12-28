@@ -855,6 +855,8 @@ async fn serve() -> anyhow::Result<()> {
     let stopping = state.clone();
     let router = Router::new()
         .route("/healthz", get(healthz))
+        // The same answer for people and tools. No counts: it is public.
+        .route("/health", get(healthz))
         .route("/readyz", get(readyz))
         .route("/v1/meta", get(meta))
         .route(

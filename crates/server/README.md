@@ -28,7 +28,7 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | `src/worker.rs` | Runs every two seconds: sends saved messages, reads Accounts events, ends old votes, removes unused logos. Several servers share this work |
 | `src/notifications.rs` | Names of the notification types sent through Ting |
 
-Every address and answer is in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. `/healthz` says that the service runs, `/readyz` that its database answers.
+Every address and answer is in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. `/healthz` and `/health` say that the service runs, `/readyz` that its database answers.
 
 ## Run and test
 

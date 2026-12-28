@@ -106,7 +106,7 @@ def act_case(org, who, action, fields, saved_right, bad=(), outsiders=(), others
 def public():
     for copy in range(len(COPIES)):
         check(f"copy {copy + 1} says it is alive and ready",
-              [call("GET", p, copy=copy).status for p in ("/healthz", "/readyz")] == [200, 200])
+              [call("GET", p, copy=copy).status for p in ("/healthz", "/health", "/readyz")] == [200, 200, 200])
     meta = good(call("GET", "/v1/meta"))
     check("meta names the app and both addresses",
           meta["app_id"] == APP and PAGES in str(meta.json) and BACKEND in str(meta.json), meta)
