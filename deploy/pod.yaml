@@ -18,7 +18,7 @@ env:
   ORGANIZATIONS_LOG: How much to log, info by default
   TOKIO_WORKER_THREADS: Threads per copy, 2 by default
   SILICON_ORGANIZATIONS_BACKEND_URL: This backend, as others see it
-  SILICON_ORGANIZATIONS_URL: The site, for links that people open
+  SILICON_ORGANIZATIONS_URL: The site, for links that people open. The only origin that may send cookies
   SILICON_ACCOUNTS_BACKEND_URL: Where Accounts answers
   SILICON_ACCOUNTS_URL: Where people sign in. Without it Accounts is asked
   SILICON_CONTACTS_BACKEND_URL: Where Contacts answers

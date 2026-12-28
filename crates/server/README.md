@@ -1,6 +1,6 @@
 # Organizations API
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -20,6 +20,7 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | --- | --- |
 | `src/main.rs` | Settings, start-up, sign-in check, operation keys, shared helpers |
 | `src/api.rs` | Sign-in exchange, organizations, actions, invitations, logs, reports |
+| `src/sessions.rs` | Sign-ins of our site: start, return from Accounts, renewal, sign-out, and the cookie that stands in for a token |
 | `src/integrations.rs` | The same organization data for other apps, with their own app tokens |
 | `src/people.rs`, `src/contacts.rs` | People suggestions, and the address book kept in Silicon Contacts |
 | `src/links.rs` | The links saved with an organization: kept as they are, shown with today's addresses |
@@ -27,6 +28,16 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | `src/live.rs` | Live updates: a stream that says "something changed", never what. A browser opens it with a ticket that works once |
 | `src/worker.rs` | Runs every two seconds: sends saved messages, reads Accounts events, ends old votes, removes unused logos. Several servers share this work |
 | `src/notifications.rs` | Names of the notification types sent through Ting |
+
+### How a browser is signed in
+
+1. The site sends the browser to `GET /v1/session/start`, which sends it on to Accounts. A sealed cookie remembers this one attempt for ten minutes.
+2. Accounts returns the browser to the site's `/auth/callback`, which redirects to `GET /v1/session/callback`. Here the code becomes tokens. They are saved sealed in `browser_sessions`, and the browser gets a random id in the cookie `__Host-so_session`, which no script can read. Only a digest of the id is saved. A second cookie, `so_signed_in`, tells the site which page to draw.
+3. The page calls the ordinary routes with that cookie. `signed_in()` puts the access token of the session into the request, so every other file sees only bearer tokens. A request with an `Authorization` header never looks at the cookie.
+4. An access token in its last minute is renewed first. Whoever has the row locked renews; the others wait for the result, on every copy of the server. The operation key comes from the refresh token, so a renewal whose answer got lost is repeated and not made twice.
+5. `POST /v1/session/sign-out` revokes the sign-in at Accounts and deletes the row. `POST /v1/session/work-invite` takes the form of Accounts' invitation page.
+
+Cookies count only for our own page: a change needs `Origin` to be exactly `SILICON_ORGANIZATIONS_URL`, and only that origin gets `Access-Control-Allow-Credentials`. `/v1/integrations/*` and `/v1/auth/*` never look at the cookie.
 
 Every address and answer is in [`docs/openapi.json`](../../docs/openapi.json), also served at `/v1/openapi.json`. `/healthz` and `/health` say that the service runs, `/readyz` that its database answers.
 
@@ -52,9 +63,9 @@ Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoint
 | `ORGANIZATIONS_DATABASE_URL` | Its PostgreSQL database |
 | `ORGANIZATIONS_DATABASE_CONNECTIONS` | Connections it may open, 5 by default |
 | `ORGANIZATIONS_APP_SECRET` | Secret. This app's credential at Accounts |
-| `ORGANIZATIONS_SESSION_KEY` | Secret. Seals saved answers. Keep it across releases |
-| `SILICON_ORGANIZATIONS_BACKEND_URL` | This service, as others see it |
-| `SILICON_ORGANIZATIONS_URL` | The site, used in links that people open |
+| `ORGANIZATIONS_SESSION_KEY` | Secret. Seals saved answers and the sign-ins of our site. Keep it across releases |
+| `SILICON_ORGANIZATIONS_BACKEND_URL` | This service, as others see it. Its host must be the site's host or one below it, for the cookies |
+| `SILICON_ORGANIZATIONS_URL` | The site: used in links that people open, and the only origin that may send cookies |
 | `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_CONTACTS_BACKEND_URL`, `SILICON_APPS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` | The services it calls |
 | `SILICON_ACCOUNTS_URL` | Where people sign in. Without it, a company's own Accounts backend is asked |
 | `ORGANIZATIONS_TING_APP_ID` | Ting's app name at Accounts, normally `ting` |
@@ -65,13 +76,15 @@ Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoint
 
 ## Where data is kept
 
-PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, and `live_tickets` holds unused tickets for a few seconds.
+PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, `browser_sessions` holds the sign-ins of our site, and `live_tickets` holds unused tickets for a few seconds.
 
 ## Things that surprise people
 
-- Some saved answers hold a Silicon's new key, so they are encrypted with `ORGANIZATIONS_SESSION_KEY`. A new key makes them unreadable.
+- Some saved answers hold a Silicon's new key, so they are encrypted with `ORGANIZATIONS_SESSION_KEY`. A new key makes them unreadable, and signs everybody out of the site. So does another Accounts address.
 - A failed notification never undoes a change. It stays in `outbox` and is tried again.
 - Live updates stop after five minutes on purpose; the caller opens a new one.
 - A logo is saved as a full link with the address from before the backend had its own. `src/links.rs` shows it with `SILICON_ORGANIZATIONS_BACKEND_URL`. Read and save organizations only through it: an older version deletes logos whose link it does not know.
 - Several servers can run at once. [How, and what to know](../../deploy/pods/README.md).
-- Any website may call the API, but never with cookies: standalone Interfaces call it from the browser with their own token.
+- Any website may call the API with a token of its own, as standalone Interfaces do. Cookies work only for our own page.
+- Accounts is asked once about each token, at every request. Its `actor` answer already proves what `introspect` would: signature, app, live sign-in and active account. Nothing is remembered between requests, so a revoked token stops at once.
+- The form of an invitation arrives with `Origin: null` when it came through the site's redirect. Then the `Referer`, which no other site can make up, must be Accounts.

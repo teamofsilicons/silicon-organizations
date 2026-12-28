@@ -1,6 +1,6 @@
 # Organizations as several identical copies
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -30,15 +30,15 @@ For whoever runs the infrastructure. The old server is stopped and stays off.
 
    | Setting | Value |
    | --- | --- |
-   | `ORGANIZATIONS_SESSION_KEY` | Unchanged from the old server. It opens saved answers, and no other key can |
+   | `ORGANIZATIONS_SESSION_KEY` | Unchanged from the old server. It opens saved answers and the sign-ins of the site, and no other key can |
    | `ORGANIZATIONS_APP_SECRET` | Unchanged from the old server. Accounts knows this app by it |
    | `ORGANIZATIONS_DATABASE_URL` | The new database, ending in `?sslmode=verify-full&sslrootcert=<file>` |
    | `ORGANIZATIONS_ENVIRONMENT` | `production`. The image says `practice`, which refuses live addresses |
-   | `SILICON_ORGANIZATIONS_BACKEND_URL`, `SILICON_ORGANIZATIONS_URL` | This backend, and the site. Both `https://` |
+   | `SILICON_ORGANIZATIONS_BACKEND_URL`, `SILICON_ORGANIZATIONS_URL` | This backend, and the site. Both `https://`. The site is the only origin that may send cookies, and the backend's host must be below the site's |
    | `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_CONTACTS_BACKEND_URL`, `SILICON_APPS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` | The other backends. In `production` a missing one becomes our hosted address |
 
    The rest has a default, see [`pod.yaml`](../pod.yaml).
-3. **Run `/server migrate`.** It needs only `ORGANIZATIONS_DATABASE_URL`. It adds the empty table `live_tickets` and one line in `_sqlx_migrations`, changes no existing row, and ends with 0. Running it again does nothing.
+3. **Run `/server migrate`.** It needs only `ORGANIZATIONS_DATABASE_URL`. It adds the empty tables `live_tickets` and `browser_sessions` and one line for each in `_sqlx_migrations`, changes no existing row, and ends with 0. Running it again does nothing.
 4. **Compare the rows now,** not later: the server starts to work on them at once.
 5. **Run `/server serve`.** It is ready when `/readyz` answers 200, which needs only the database. Accounts should run first, because every signed-in request asks it. Live views open once Accounts and Ting have answered.
 
@@ -71,7 +71,7 @@ bash deploy/pods/two-copies.sh NEW_IMAGE OLD_IMAGE
 
 ## Not checked yet
 
-No check that starts by itself builds the website. Run the `Tests` workflow by hand before the website goes live. The redirect for old logo links in [`route.ts`](../../web/app/api/orgs/%5B...path%5D/route.ts) has not been tried with a real old link.
+No check that starts by itself builds the website. Run the `Tests` workflow by hand before the website goes live. The redirect for old logo links in [`route.ts`](../../web/app/api/orgs/logos/%5Bid%5D/route.ts) has not been tried with a real old link.
 
 ## Run two copies on your computer
 
@@ -92,5 +92,6 @@ The settings are in [`.env.example`](../../.env.example) and [`pod.yaml`](../pod
 - **A copy never guesses a live address.** Only `ORGANIZATIONS_ENVIRONMENT=production` uses the live services by itself. The image says `practice`: then `serve` names the first address that is missing or live, and stops. So copied data cannot send real people anything.
 - **One copy makes at most 3 changes at the same time.** It opens `ORGANIZATIONS_DATABASE_CONNECTIONS` connections, 5 by default. One listens for changes, one is always free for short questions, and the other 3 are for changes, which keep theirs while they wait for Accounts. More changes wait up to 20 seconds for their turn and then get `503 server_busy`. If that shows up, raise `ORGANIZATIONS_DATABASE_CONNECTIONS` first (each one more is one more change at a time), or the number of copies. PostgreSQL must allow the connections of all copies together: 30 for 6 copies, and 35 while a release replaces them one by one.
 - **128 open live views and 2 pictures at once are limits of one copy.** They protect its own memory, so ten copies allow ten times as many.
-- **Going back to the version before this one.** It keeps running while and after `migrate` runs, but refuses to *start* on a database with change 7, because it does not know it. Remove its line first: `DELETE FROM _sqlx_migrations WHERE version = 7`. The table it made can stay, and `migrate` adds the line again. Later versions do not have this problem.
+- **Going back to the version before this one.** It keeps running while and after `migrate` runs, but refuses to *start* on a database with changes 7 and 8, because it does not know them. Remove their lines first: `DELETE FROM _sqlx_migrations WHERE version > 6`. The tables they made can stay, and `migrate` adds the lines again. Later versions do not have this problem.
+- **Sign-ins of the site are in the database.** Any copy can renew one: the copy that has its row locked does, the others wait. Two copies never use one refresh token twice.
 - **The data must move with its key.** Today PostgreSQL runs on the app's own server. Stop the old server before the last copy, and keep `ORGANIZATIONS_SESSION_KEY` the same: saved answers cannot be opened with another one.

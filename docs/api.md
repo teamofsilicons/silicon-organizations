@@ -14,6 +14,8 @@ ordinary routes below require an Organizations token.
 | `POST /v1/auth/code` | Exchange `{code, redirect_uri, code_verifier}` after hosted sign-in. |
 | `POST /v1/auth/refresh` | Refresh `{refresh_token}` using the same operation key after uncertainty. |
 | `POST /v1/auth/logout` | Revoke the selected app session. |
+| `GET /v1/session/start`, `GET /v1/session/callback` | Sign a browser in to the Organizations site. Only for that site. |
+| `POST /v1/session/sign-out`, `POST /v1/session/work-invite` | End that sign-in, and take the form of Accounts' invitation page. Only for that site. |
 | `GET /v1/me` | Current account, its organization list and addressed invitations. |
 | `GET /v1/orgs` | Organizations visible to the selected account. |
 | `GET /v1/orgs/availability/{org_id}` | `{available: boolean}`. |
@@ -35,6 +37,10 @@ ordinary routes below require an Organizations token.
 Actions cover organization updates, invitations, work handle changes, Silicon creation/STK rotation, membership closure, owner offers and acceptance, removal votes, admin assignment, team structure/membership/admins, and app policies. The CLI command guide demonstrates the public actions. Use `action ORG ACTION --data JSON` when an integration needs the underlying JSON form.
 
 Logo uploads must be still images of at most 2 MB, 4096 pixels on either side, and four million total pixels. The response includes `id`, `logo_url`, dimensions and draft expiry. Send `logo_id` when creating an org or updating its identity; it cannot be combined with a non-null `logo_url`. Drafts expire after 24 hours unless a pending creation has reserved them. Uploaded files are decoded and re-encoded as PNG before publication. Uploads and attachments are restricted to the authenticated creator or the organization's owners and admins.
+
+## Browsers
+
+Any site may call the API from a browser with a bearer token of its own; send no cookies. The Organizations site is the only origin that may use a cookie, and a cookie never changes anything for another origin. A request with an `Authorization` header ignores cookies.
 
 ## Rust usage
 
@@ -63,7 +69,7 @@ Store member UUIDs, not handles. Treat responses containing an STK or token as s
 
 ## Live receiver sessions
 
-Open `/v1/orgs/{org_id}/events` with the current work account's Organizations bearer token. The server creates and owns an anonymous Ting 0.4 receiver accepting only `silicon-organizations`; clients cannot bind an arbitrary receiver ID. No Accounts or Ting credentials are returned. The Organizations site keeps the bearer on its server, which asks for a ticket; the page then opens the returned address on this backend. A ticket opens one stream for one member and organization, works once and only from the site's own origin, and is stored as a digest beside a sealed token. Other clients send the bearer.
+Open `/v1/orgs/{org_id}/events` with the current work account's Organizations bearer token. The server creates and owns an anonymous Ting 0.4 receiver accepting only `silicon-organizations`; clients cannot bind an arbitrary receiver ID. No Accounts or Ting credentials are returned. The Organizations site has a session cookie instead of a bearer: its page asks for a ticket and opens the returned address. A ticket opens one stream for one member and organization, works once and only from the site's own origin, and is stored as a digest beside a sealed token. Other clients send the bearer.
 
 The stream sends `ready` with `{session_id, account_uuid, org_id}`, then empty `refresh` events. Fetch the authorized org view and logs after every ready or refresh. These are coalescible hints with no replay guarantee, not an audit feed or delivery receipt. A receiver ID is a temporary address, never a credential. Durable lifecycle notifications continue to target accounts, respecting Ting subscriptions and delivery preferences.
 

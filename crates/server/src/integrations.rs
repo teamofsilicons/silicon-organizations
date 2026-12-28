@@ -306,7 +306,7 @@ async fn action(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Background delivery and long-running resource operations cannot retain a
 /// departed member's old grants. Only these platform services may recheck UUIDs.

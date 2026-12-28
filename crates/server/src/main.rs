@@ -24,6 +24,7 @@ mod live;
 mod logos;
 mod notifications;
 mod people;
+mod sessions;
 mod worker;
 #[derive(Clone)]
 pub struct App {
@@ -135,11 +136,14 @@ impl App {
 pub struct ApiError(pub DomainError);
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
-            StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            Json(json!({"error":self.0})),
-        )
-            .into_response()
+        let status =
+            StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let ended = self.0.code == INVALID_TOKEN;
+        let mut response = (status, Json(json!({"error":self.0}))).into_response();
+        if ended {
+            response.extensions_mut().insert(sessions::SignInEnded);
+        }
+        response
     }
 }
 impl From<DomainError> for ApiError {
@@ -248,22 +252,33 @@ pub struct Actor {
     pub account: Account,
     pub token: String,
 }
+const INVALID_TOKEN: &str = "invalid_access_token";
+/// Accounts answers this only for a live access token of this app: it checks the signature, the app, the
+/// sign-in behind it and the account, all as they are now. An app somebody left has no live sign-in.
 async fn verified_account(app: &App, token: &str) -> ApiResult<Account> {
     let invalid = || {
         DomainError::new(
             401,
-            "invalid_access_token",
+            INVALID_TOKEN,
             "Use an active access token issued for silicon-organizations.",
             "Refresh the app token through your original sign-in.",
         )
     };
-    // Asked together, judged in order: the profile counts only once the token is known to be live.
-    let accounts = app.app();
-    let (live, profile) = tokio::join!(
-        accounts.introspect(token),
-        accounts.organization_actor(token)
-    );
-    let live = live.map_err(|_| {
+    let profile = app.app().organization_actor(token).await.map_err(|e| {
+        // Anything else says nothing about the person: Accounts may be down, or refuse this server.
+        if matches!(
+            e.code(),
+            "invalid_token"
+                | "token_revoked"
+                | "token_wrong_audience"
+                | "account_deleted"
+                | "account_archived"
+                | "account_not_active"
+                | "organization_app_not_allowed"
+        ) {
+            return invalid();
+        }
+        tracing::warn!(code = e.code(), "Accounts could not verify a token");
         DomainError::new(
             503,
             "accounts_unavailable",
@@ -271,18 +286,22 @@ async fn verified_account(app: &App, token: &str) -> ApiResult<Account> {
             "Retry shortly.",
         )
     })?;
-    if !live.active
-        || live.token_type.as_deref() != Some("access_token")
-        || live.client_id.as_deref() != Some(APP_ID)
-        || live.sub.as_deref().is_none_or(str::is_empty)
-    {
+    if expired(token) {
         return Err(invalid().into());
     }
-    let account = parse_account(&profile?)?;
-    if live.sub.as_deref() != Some(&account.uuid) {
-        return Err(invalid().into());
-    }
-    Ok(account)
+    parse_account(&profile)
+}
+/// Accounts takes a token for 30 more seconds here, because other computers' clocks differ. Only for a
+/// token that Accounts has just verified, so what it says about itself is true.
+fn expired(token: &str) -> bool {
+    let claims = token
+        .split('.')
+        .nth(1)
+        .and_then(|part| URL_SAFE_NO_PAD.decode(part).ok())
+        .and_then(|part| serde_json::from_slice::<Value>(&part).ok());
+    claims
+        .and_then(|claims| claims["exp"].as_i64())
+        .is_some_and(|until| until <= now())
 }
 pub async fn actor(app: &App, headers: &HeaderMap) -> ApiResult<Actor> {
     let token = bearer(headers)
@@ -768,6 +787,79 @@ const STOP_ACCEPTING: Duration = Duration::from_secs(5);
 /// Then what is running may finish. Work that takes longer is done again later, by its saved key.
 const STOP_WITHIN: Duration = Duration::from_secs(23);
 
+fn router(state: App) -> Router {
+    // Here a browser session of our site counts as a sign-in. Everything else takes only tokens.
+    let with_sessions = Router::new()
+        .merge(api::routes())
+        .merge(people::routes())
+        .merge(contacts::routes())
+        .merge(logos::routes())
+        .merge(live::routes())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            sessions::signed_in,
+        ));
+    Router::new()
+        .route("/healthz", get(healthz))
+        // The same answer for people and tools. No counts: it is public.
+        .route("/health", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/v1/meta", get(meta))
+        .route(
+            "/v1/openapi.json",
+            get(|| async {
+                (
+                    [("Content-Type", "application/json")],
+                    include_str!("../../../docs/openapi.json"),
+                )
+            }),
+        )
+        .merge(with_sessions)
+        .merge(sessions::routes())
+        .merge(integrations::routes())
+        .merge(api::tokens())
+        .merge(logos::pictures())
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin(tower_http::cors::Any)
+                .allow_methods([
+                    axum::http::Method::GET,
+                    axum::http::Method::POST,
+                    axum::http::Method::PATCH,
+                    axum::http::Method::PUT,
+                    axum::http::Method::DELETE,
+                ])
+                .allow_headers([
+                    axum::http::header::AUTHORIZATION,
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderName::from_static("idempotency-key"),
+                ])
+                .expose_headers([
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::header::CONTENT_DISPOSITION,
+                ])
+                .max_age(Duration::from_secs(7200))
+                .vary([axum::http::header::ORIGIN]),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            sessions::page_credentials,
+        ))
+        .route("/v1/dev/outbox", get(api::dev_outbox))
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response
+                    .headers_mut()
+                    .entry(axum::http::header::CACHE_CONTROL)
+                    .or_insert("no-store".parse().unwrap());
+                response
+            },
+        ))
+        // JSON only; logo uploads read the raw body with their own cap.
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+        .with_state(state)
+}
+
 async fn serve() -> anyhow::Result<()> {
     let environment = env("ORGANIZATIONS_ENVIRONMENT", "development");
     check_practice(&environment, |name| std::env::var(name).ok())?;
@@ -822,6 +914,11 @@ async fn serve() -> anyhow::Result<()> {
             "Production requires HTTPS URLs and live delivery."
         ));
     }
+    if !sessions::site_sees_hint(&config) {
+        tracing::warn!(
+            "people cannot stay signed in on the site: SILICON_ORGANIZATIONS_BACKEND_URL must be the host of SILICON_ORGANIZATIONS_URL, or one below it"
+        );
+    }
     let connections: u32 = env("ORGANIZATIONS_DATABASE_CONNECTIONS", "5").parse()?;
     if connections < 3 {
         return Err(anyhow::anyhow!(
@@ -853,60 +950,7 @@ async fn serve() -> anyhow::Result<()> {
     let worker = tokio::spawn(async move { worker::run(worker_state).await });
     tokio::spawn(live::listen_changes(state.clone()));
     let stopping = state.clone();
-    let router = Router::new()
-        .route("/healthz", get(healthz))
-        // The same answer for people and tools. No counts: it is public.
-        .route("/health", get(healthz))
-        .route("/readyz", get(readyz))
-        .route("/v1/meta", get(meta))
-        .route(
-            "/v1/openapi.json",
-            get(|| async {
-                (
-                    [("Content-Type", "application/json")],
-                    include_str!("../../../docs/openapi.json"),
-                )
-            }),
-        )
-        .merge(api::routes())
-        .merge(people::routes())
-        .merge(contacts::routes())
-        .merge(integrations::routes())
-        .merge(logos::routes())
-        .merge(live::routes())
-        .layer(
-            tower_http::cors::CorsLayer::new()
-                .allow_origin(tower_http::cors::Any)
-                .allow_methods([
-                    axum::http::Method::GET,
-                    axum::http::Method::POST,
-                    axum::http::Method::PATCH,
-                    axum::http::Method::PUT,
-                    axum::http::Method::DELETE,
-                ])
-                .allow_headers([
-                    axum::http::header::AUTHORIZATION,
-                    axum::http::header::CONTENT_TYPE,
-                    axum::http::HeaderName::from_static("idempotency-key"),
-                ])
-                .expose_headers([
-                    axum::http::header::RETRY_AFTER,
-                    axum::http::header::CONTENT_DISPOSITION,
-                ]),
-        )
-        .route("/v1/dev/outbox", get(api::dev_outbox))
-        .layer(axum::middleware::map_response(
-            |mut response: Response| async move {
-                response
-                    .headers_mut()
-                    .entry(axum::http::header::CACHE_CONTROL)
-                    .or_insert("no-store".parse().unwrap());
-                response
-            },
-        ))
-        // JSON only, matching the site proxy; logo uploads read the raw body with their own cap.
-        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
-        .with_state(state);
+    let router = router(state);
     let bind = env("ORGANIZATIONS_BIND", "127.0.0.1:8660");
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind,"Organizations API ready");
