@@ -1,6 +1,6 @@
 # Public API and Rust package
 
-The public API lives at the root at the configured Organizations origin. Authenticate private reads and actions with the selected account's Organizations app token. Use a stable `Idempotency-Key` on mutations. Errors are JSON with `error.code`, `error.message`, and `error.hint`.
+The public API lives under `/v1` at the configured Organizations origin. Authenticate private reads and actions with the selected account's Organizations app token. Use a stable `Idempotency-Key` on mutations. Errors are JSON with `error.code`, `error.message`, and `error.hint`.
 
 Apps can reuse their own Accounts session through the shared
 [app integration API](app-integrations.md) at `/v1/integrations/{app}` to read

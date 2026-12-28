@@ -791,7 +791,7 @@ def saved_links():
     member = org.join("pia")
     logo = good(upload(org.owner, png(40, 40)))
     good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}))
-    old, new = f"{PAGES}/api/orgs/v1/logos/{logo['id']}", f"{BACKEND}/v1/logos/{logo['id']}"
+    old, new = f"{PAGES}/api/orgs/logos/{logo['id']}", f"{BACKEND}/v1/logos/{logo['id']}"
     photo = str(uuid.uuid4())
     old_photo = f"https://accounts.test/v1/photos/{photo}"
     db.rows("UPDATE organizations SET state=jsonb_set(jsonb_set(state,'{logo_url}',to_jsonb(?::text)),ARRAY['members',?,'pfp_url'],to_jsonb(?::text)) WHERE org_id=?",
