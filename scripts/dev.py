@@ -41,7 +41,6 @@ def config():
             "ting_secret": "sa_app_" + secrets.token_urlsafe(32),
             "organizations_session_key": secrets.token_urlsafe(32),
             "ting_encryption_key": secrets.token_hex(32),
-            "web_session_secret": secrets.token_urlsafe(32),
         })
     os.chmod(path, 0o600)
     return json.loads(path.read_text())
@@ -156,13 +155,8 @@ def start_api():
 
 
 def start_web():
-    cfg = config()
     env = {**os.environ, "PORT": "8661", "NEXT_TELEMETRY_DISABLED": "1",
-        "SILICON_ACCOUNTS_BACKEND_URL": "http://localhost:8650",
-        "SILICON_ORGANIZATIONS_URL": "http://localhost:8661",
-        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://127.0.0.1:8660",
-        "ORGANIZATIONS_SESSION_KEY": cfg["web_session_secret"],
-        "ORGANIZATIONS_SESSION_DIR": str(DEV / "web-sessions")}
+        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://localhost:8660"}
     launch("organizations-web", ["pnpm", "dev"], env, ROOT / "web", "http://localhost:8661")
 
 

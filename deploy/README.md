@@ -1,6 +1,6 @@
 # Deployment and distribution
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -23,12 +23,12 @@ Everything that puts the Organizations backend on its AWS server, and the packag
 
 ## Where data is kept
 
-On the server: PostgreSQL and three days of backups. The site's sign-ins are in a DynamoDB table. The private bucket keeps hourly backups for 30 days. Secrets are in AWS Secrets Manager.
+On the server: PostgreSQL, with the site's sign-ins, and three days of backups. The private bucket keeps hourly backups for 30 days. Secrets are in AWS Secrets Manager.
 
 ## Things that surprise people
 
 - An older release is never started again automatically, because the database may already have changed.
-- The backend's session key must survive every release: it opens the saved answers. The site has its own, different key.
+- The backend's session key must survive every release: it opens the saved answers and the site's sign-ins.
 - `silicon-apps` updates the command line. Organizations has no updater of its own.
 
 The rest of this page has the details.
@@ -52,14 +52,11 @@ Required runtime settings are documented in `.env.example`. Apply the additive A
 | `backend.organizations.teamofsilicons.com` | `/v1/*`, `/healthz`, `/readyz` | AWS |
 | `organizations.teamofsilicons.com` | the site | Vercel |
 
-AWS serves no pages, and the site answers no API calls. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.
+AWS serves no pages. The site answers no API calls: its pages call the backend, and its old addresses for signing in only redirect there. Saved links to uploaded logos stay as they are; the backend shows them with its own address and tells Accounts the new ones once.
 
-The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. It needs these production settings:
+The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. It needs no secret and no production setting. Set `SILICON_*_URL` names from `web/README.md` only for a company's own services.
 
-- `ORGANIZATIONS_SESSION_KEY`: a new 32-byte key encoded as base64url. Do not copy the backend's key, which also opens its saved answers.
-- `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION`, `REFRESH_STATE_ROLE_ARN`: the DynamoDB table for sign-ins, with a string partition key `pk` and `expires` as its time-to-live attribute, and a role this Vercel project may assume with `GetItem` and `PutItem` on keys that start with `silicon-organizations#`.
-
-Set `SILICON_*_URL` names from `web/README.md` only for a company's own services. Browser tokens stay on the site's server.
+Release the backend first. The site needs `/v1/session/*` there. The change of 2026-12-29 signs everybody out of the site once and reads nothing of the older site's sign-ins. After it, the Vercel settings `ORGANIZATIONS_SESSION_KEY`, `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION` and `REFRESH_STATE_ROLE_ARN`, that role and the DynamoDB table are no longer read. Remove them; the table still holds sealed tokens of live sign-ins.
 
 After any deployment, verify actual recipient delivery and app webhook revocations. A ready endpoint or queued outbox row is insufficient. If a release fails, stop new writes and inspect migration compatibility before reverting code. Do not restore an older database over newer account identities or org history as a routine rollback.
 

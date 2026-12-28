@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setBackend } from "../lib/backend";
 import { startLiveStream, type LiveSource } from "../lib/live-stream";
 
 class Source implements LiveSource {
@@ -88,16 +89,17 @@ test("disconnected views fall back to ordinary reads", async (t) => {
   t.mock.timers.tick(30000); t.mock.timers.tick(150);
   assert.equal(run.counts().refreshed, 1);
 });
-test("a page asks its own site for the address, then listens to the backend", async (t) => {
+test("a page asks the backend for the address with its sign-in, then listens there", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const real = { fetch: globalThis.fetch, EventSource: globalThis.EventSource };
   t.after(() => Object.assign(globalThis, real));
+  setBackend("https://backend.orgs.example");
   const asked: string[] = [], listened: string[] = [];
   let status = 503;
   const url = "https://backend.orgs.example/v1/orgs/example/events?ticket=once";
   Object.assign(globalThis, {
     fetch: async (path: string, init: RequestInit) => {
-      asked.push(`${init.method} ${path}`);
+      asked.push(`${init.method} ${path} ${init.credentials}`);
       return Response.json({ url }, { status });
     },
     EventSource: class extends Source {
@@ -112,6 +114,6 @@ test("a page asks its own site for the address, then listens to the backend", as
   status = 201;
   t.mock.timers.tick(1300);
   for (let i = 0; i < 4; i++) await opened();
-  assert.deepEqual(asked, Array(2).fill("POST /api/orgs/orgs/example/events/tickets"));
+  assert.deepEqual(asked, Array(2).fill("POST https://backend.orgs.example/v1/orgs/example/events/tickets include"));
   assert.deepEqual(listened, [url]);
 });

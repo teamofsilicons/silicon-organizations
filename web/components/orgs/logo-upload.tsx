@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { Building2, Check, ImagePlus, Upload, X } from "lucide-react";
-import { ApiError, message } from "@/lib/api";
+import { ApiError, message, send } from "@/lib/api";
 import { Alert, Button, Input } from "./parts";
 import flow from "./flow.module.css";
 
@@ -63,9 +63,8 @@ export function LogoUpload({
     onBusyChange?.(true);
     controller.current = new AbortController();
     try {
-      const response = await fetch("/api/orgs/logos", {
+      const response = await send("/logos", {
         method: "POST",
-        credentials: "same-origin",
         headers: {
           "Content-Type": file.type,
           "Idempotency-Key": pending.current!.key,

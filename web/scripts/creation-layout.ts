@@ -22,7 +22,7 @@ async function main() {
       });
       await signIn(context, base);
       const page = await context.newPage();
-      await page.route("**/api/orgs/**", async (route) => {
+      await page.route("**/v1/**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         assert.equal(route.request().method(), "GET");
         await route.fulfill({

@@ -11,6 +11,7 @@ import { EmptyState } from "@teamofsilicons/silicon-ui/empty-state";
 import { PageBar } from "@teamofsilicons/silicon-ui/page-bar";
 import { byDay, eventName } from "@/lib/activity";
 import { api } from "@/lib/api";
+import { backendUrl } from "@/lib/backend";
 import type { LogEntry, OrgDetail } from "@/lib/types";
 import {
   AccountAvatar,
@@ -79,7 +80,7 @@ export function Logs({ detail }: { detail: OrgDetail }) {
             <ButtonLink
               size="sm"
               variant="secondary"
-              href={`/api/orgs${path}&format=csv`}
+              href={backendUrl(`/v1${path}&format=csv`)}
               download
               aria-label="Export CSV"
             >
