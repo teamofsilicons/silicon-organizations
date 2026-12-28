@@ -26,7 +26,7 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 | `src/links.rs` | The links saved with an organization: kept as they are, shown with today's addresses |
 | `src/logos.rs` | Logo uploads: decoded, scaled and saved again as PNG |
 | `src/live.rs` | Live updates: a stream that says "something changed", never what. A browser opens it with a ticket that works once |
-| `src/worker.rs` | Every two seconds: sends saved messages, reads Accounts events, ends old votes. Every hour: removes unused logos. Several servers share this work |
+| `src/worker.rs` | Receives and logs the events that Accounts pushes. Every two seconds: sends saved messages, ends old votes. Every hour: removes unused logos. Several servers share this work |
 | `src/notifications.rs` | Names of the notification types sent through Ting |
 
 ### How a browser is signed in
@@ -86,5 +86,6 @@ PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizati
 - A logo is saved as a full link with the address from before the backend had its own. `src/links.rs` shows it with `SILICON_ORGANIZATIONS_BACKEND_URL`. Read and save organizations only through it: an older version deletes logos whose link it does not know.
 - Several servers can run at once. [How, and what to know](../../deploy/pods/README.md).
 - Any website may call the API with a token of its own, as standalone Interfaces do. Cookies work only for our own page.
+- An event from Accounts is known by its `event_id`, not by its number: after Accounts goes back to a backup, numbers come twice. One that cannot be processed stays in `accounts_event_inbox` with `processed=false`, is tried again and holds up no other.
 - Accounts is asked once about each token, at every request. Its `actor` answer proves the signature, the app, a live sign-in and an active account. Nothing is remembered between requests, so a revoked token stops at once.
 - The form of an invitation arrives with `Origin: null` when it came through the site's redirect. Then the `Referer`, which no other site can make up, must be Accounts.

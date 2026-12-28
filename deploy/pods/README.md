@@ -17,7 +17,7 @@ The image holds one program, `/server`, for ARM Linux:
 
 1. Every record is in PostgreSQL, uploaded logos too. A copy keeps nothing on its disk, so the disk can be read-only.
 2. Any copy answers any request. A change is announced with PostgreSQL's `NOTIFY`, and every copy tells the live views it holds.
-3. Work on a timer happens once: waiting messages are locked one by one, and the rest is claimed in `service_state`. All copies together ask Accounts for events as often as one would.
+3. Work on a timer happens once: waiting messages are locked one by one, and the rest is claimed in `service_state`. Accounts pushes its events to one copy at a time. It saves each one before it acknowledges it, so when it is gone another copy gets the rest, at the latest after about a minute.
 4. `/healthz` says that the program runs. `/readyz` says that its database answers. No other service can make it fail.
 5. On `SIGTERM`, `/readyz` says no, live views are sent to another copy, and no new background work starts. New requests are still taken for 5 seconds, running ones may finish, and after 23 seconds it ends in any case. A change that was cut off is finished when the caller sends it again with the same key.
 
@@ -46,7 +46,7 @@ What the server then does by itself, without any request. In `production` this r
 | --- | --- |
 | Sends the mails, notifications and updates to Accounts that still wait in `outbox` | At once, up to 30 every 2 seconds. What fails is tried again, after about 4 minutes at the latest. Notifications about an invitation that has ended or an account that was closed are not sent |
 | Registers its notification types with Ting | At once, then every 10 to 30 seconds until it works. Notifications wait for it |
-| Reads Accounts' events since the last one it knows | At once, then every 2 seconds |
+| Receives Accounts' events since the last one it acknowledged | At once, then as they happen |
 | Ends votes that are over, also those that ended while no server ran, and queues the messages about them | At once, then every 2 seconds |
 | Deletes uploaded logos that no organization uses, and upload counts, when older than a day | At once, then every hour |
 | Tells Accounts the address of each uploaded logo | Once for each backend address, 10 minutes after the first start with it |

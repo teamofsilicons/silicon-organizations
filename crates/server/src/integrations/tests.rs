@@ -1177,56 +1177,6 @@ async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Resu
 }
 
 #[tokio::test]
-async fn ten_servers_ask_accounts_for_events_as_often_as_one() -> anyhow::Result<()> {
-    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
-        return Ok(());
-    };
-    let db = PgPool::connect(&database).await?;
-    sqlx::migrate!("../../migrations").run(&db).await?;
-    let id = format!("ev-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    insert_org(
-        &db,
-        &Organization::new(id.clone(), "Events".into(), None, now()),
-    )
-    .await?;
-    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (count, org) = (asked.clone(), id.clone());
-    let accounts = Router::new().fallback(move || {
-        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let event = json!({"event_id":format!("event-{org}"),"org_id":org,"account_uuid":"someone","kind":"account.signed_in","cursor":chrono::Utc::now().timestamp_micros()});
-        async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            Json(json!({"items":[event]}))
-        }
-    });
-    let server = serve(db.clone(), accounts).await?;
-    let round = async || -> anyhow::Result<()> {
-        let servers = (0..10).map(|_| worker::ingest(&server.app));
-        for result in futures_util::future::join_all(servers).await {
-            result.map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
-        }
-        Ok(())
-    };
-    round().await?;
-    round().await?;
-    let times = || asked.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(
-        times(),
-        1,
-        "the second round came before two seconds passed"
-    );
-    tokio::time::sleep(Duration::from_millis(2100)).await;
-    round().await?;
-    assert_eq!(times(), 2);
-    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE org_id=$1")
-        .bind(&id)
-        .fetch_one(&db)
-        .await?;
-    assert_eq!(logged, 1);
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_ticket_opens_one_live_view_for_one_member_from_our_own_site() -> anyhow::Result<()> {
     let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
         return Ok(());

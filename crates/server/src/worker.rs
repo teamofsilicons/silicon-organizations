@@ -2,11 +2,14 @@
 //! mail and Ting are retried independently with stable deduplication keys.
 use super::*;
 use silicon_accounts_client::types::{IssueAppVerification, IssueUserVerification};
-/// How long one server may take to ask Accounts for events before another one may try.
-const EVENTS_LEASE: f64 = 40.0;
-const EVENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+use silicon_accounts_client::{EventFeed, EventReceiver, Received};
+use tokio::sync::Notify;
+/// All servers share this name at Accounts, so only one of them receives the events. When it is gone
+/// another one gets everything it had not acknowledged.
+const RECEIVER: &str = "organizations";
 
-/// Every server runs this. What must happen once is either locked row by row, or claimed.
+/// Every server runs this. What must happen once is locked row by row or claimed. Accounts sends its
+/// events to one server.
 pub async fn run(app: App) {
     let delivery = async {
         let mut next_registration = 0;
@@ -36,14 +39,6 @@ pub async fn run(app: App) {
             pause(&app).await;
         }
     };
-    let events = async {
-        while !app.stopping() {
-            if let Err(e) = ingest(&app).await {
-                tracing::warn!(code=%e.0.code,"Accounts event ingestion will retry");
-            }
-            pause(&app).await;
-        }
-    };
     let votes = async {
         let mut announced = false;
         let mut next_prune = 0;
@@ -66,7 +61,7 @@ pub async fn run(app: App) {
             pause(&app).await;
         }
     };
-    tokio::join!(delivery, events, votes);
+    tokio::join!(delivery, events(&app), votes);
 }
 async fn pause(app: &App) {
     tokio::select! {
@@ -453,112 +448,189 @@ pub(crate) async fn send(
     }
     Ok(())
 }
-/// All servers together ask Accounts as often as one would: whoever has the claim asks, and the next
-/// one is due two seconds after the answer.
-pub(crate) async fn ingest(app: &App) -> ApiResult<()> {
-    const DUE: &str = "accounts_events_due";
-    if !claim(app, DUE, EVENTS_LEASE).await? {
-        return Ok(());
-    }
-    let result = tokio::select! {
-        result = async { fetch_events(app).await?; process_events(app).await } => result,
-        _ = app.stopped() => return due_in(app, DUE, 0.0).await,
+/// Accounts pushes its events, and they are saved before they are acknowledged. They are worked through
+/// from our own table: at once, and every two seconds for what had to wait. That is an event whose
+/// organization is not saved yet, or one that failed.
+pub(crate) async fn events(app: &App) {
+    let saved = Notify::new();
+    let process = async {
+        while !app.stopping() {
+            if let Err(e) = process_events(app).await {
+                tracing::warn!(code=%e.0.code,"Accounts events will be processed later");
+            }
+            tokio::select! {
+                _ = saved.notified() => {},
+                _ = pause(app) => {},
+            }
+        }
     };
-    due_in(app, DUE, 2.0).await?;
+    tokio::join!(receive_events(app, &saved), process);
+}
+async fn receive_events(app: &App, saved: &Notify) {
+    while !app.stopping() {
+        match cursor(app).await {
+            Ok(cursor) => {
+                let receiver = EventReceiver::new(
+                    app.accounts.clone(),
+                    APP_ID,
+                    &app.config.app_secret,
+                    EventFeed::WorkEvents,
+                    RECEIVER,
+                )
+                .starting_after(cursor);
+                // It connects again by itself, and ends only when Accounts refuses.
+                let refused = tokio::select! {
+                    _ = app.stopped() => return,
+                    refused = receiver.run(|received| save_received(app, saved, received)) => refused,
+                };
+                tracing::error!(code=%refused.code(),"Accounts refused to send its events; trying again in a minute");
+            }
+            Err(e) => {
+                tracing::warn!(code=%e.0.code,"Accounts events wait for the database");
+            }
+        }
+        tokio::select! {
+            _ = app.stopped() => {},
+            _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {},
+        }
+    }
+}
+/// `Ok` acknowledges it.
+async fn save_received(app: &App, saved: &Notify, received: Received) -> ApiResult<()> {
+    let result = match received {
+        Received::Event(event) => save_events(app, &[(event.id, event.data)], Some(event.id)).await,
+        Received::Reset => read_all_events(app).await,
+        _ => Ok(()),
+    };
+    match &result {
+        Ok(()) => saved.notify_one(),
+        Err(e) => {
+            tracing::warn!(code=%e.0.code,"An Accounts event was not saved; it will come again")
+        }
+    }
     result
 }
-async fn fetch_events(app: &App) -> ApiResult<()> {
+/// The last event that was saved.
+async fn cursor(app: &App) -> ApiResult<i64> {
     let cursor: Option<Value> =
         sqlx::query_scalar("SELECT value FROM service_state WHERE key='accounts_cursor'")
             .fetch_optional(&app.db)
             .await?;
-    let cursor = cursor.and_then(|v| v.as_i64()).unwrap_or(0);
-    // No transaction and no connection is held while Accounts answers.
-    let accounts = app
-        .accounts
-        .clone()
-        .with_timeout(std::time::Duration::from_secs(10));
-    let client = accounts.as_app(APP_ID, &app.config.app_secret);
-    let result = tokio::time::timeout(EVENTS_TIMEOUT, client.organization_events(cursor))
-        .await
-        .map_err(|_| internal("Accounts did not list its events in time."))??;
-    let items = result["items"].as_array().cloned().unwrap_or_default();
-    if items.is_empty() {
-        return Ok(());
-    }
+    Ok(cursor.and_then(|v| v.as_i64()).unwrap_or(0))
+}
+/// Saves events with their numbers and, in the same transaction, how far we are. One that is there
+/// already stays as it is.
+async fn save_events(app: &App, events: &[(i64, Value)], cursor: Option<i64>) -> ApiResult<()> {
     let mut tx = app.db.begin().await?;
-    sqlx::query("INSERT INTO service_state(key,value) VALUES('accounts_cursor','0') ON CONFLICT(key) DO NOTHING").execute(&mut *tx).await?;
-    // An older server holds this row while it asks. Then these events are its work, not ours.
-    let held: Option<Value> = sqlx::query_scalar(
-        "SELECT value FROM service_state WHERE key='accounts_cursor' FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    if held.and_then(|v| v.as_i64()) != Some(cursor) {
-        return Ok(());
+    for (number, event) in events {
+        let (id, org) = match (event["event_id"].as_str(), event["org_id"].as_str()) {
+            (Some(id), Some(org)) => (id.to_owned(), org),
+            // Kept for a person to look at. It belongs to no organization, so it is never processed.
+            _ => {
+                tracing::error!(number, "Accounts sent an event that cannot be read");
+                (format!("unreadable:{number}"), "")
+            }
+        };
+        sqlx::query("INSERT INTO accounts_event_inbox(event_id,org_id,cursor,payload) VALUES($1,$2,$3,$4) ON CONFLICT(event_id) DO NOTHING").bind(id).bind(org).bind(number).bind(event).execute(&mut *tx).await?;
     }
-    let mut next = cursor;
-    for event in items {
-        let sequence = event["cursor"]
-            .as_i64()
-            .ok_or_else(|| internal("Accounts event cursor missing"))?;
-        sqlx::query("INSERT INTO accounts_event_inbox(event_id,org_id,cursor,payload) VALUES($1,$2,$3,$4) ON CONFLICT(event_id) DO NOTHING").bind(field(&event,"event_id")?).bind(field(&event,"org_id")?).bind(sequence).bind(&event).execute(&mut *tx).await?;
-        next = next.max(sequence);
+    if let Some(cursor) = cursor {
+        sqlx::query("INSERT INTO service_state(key,value) VALUES('accounts_cursor',$1) ON CONFLICT(key) DO UPDATE SET value=$1").bind(json!(cursor)).execute(&mut *tx).await?;
     }
-    sqlx::query("UPDATE service_state SET value=$1 WHERE key='accounts_cursor'")
-        .bind(json!(next))
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     Ok(())
 }
-async fn process_events(app: &App) -> ApiResult<()> {
-    let mut tx = app.begin_long().await?;
-    let pending:Vec<Value>=sqlx::query_scalar("SELECT payload FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id) ORDER BY cursor LIMIT 200 FOR UPDATE SKIP LOCKED").fetch_all(&mut **tx).await?;
-    for event in pending {
-        let org_id = field(&event, "org_id")?;
-        let account = field(&event, "account_uuid")?;
-        let kind = field(&event, "kind")?;
-        let occurred = event["occurred_at"]
-            .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|x| x.timestamp())
-            .unwrap_or_else(now);
-        sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,app,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(event_key) DO NOTHING").bind(org_id).bind(format!("accounts:{}",field(&event,"event_id")?)).bind(occurred).bind(kind).bind(event["actor_id"].as_str().unwrap_or(account)).bind(account).bind(event["app_id"].as_str()).bind(event.get("details").cloned().unwrap_or(json!({}))).execute(&mut **tx).await?;
-        if kind.contains("profile")
-            || kind.contains("photo")
-            || kind.contains("id.changed")
-            || kind.contains("id_changed")
-            || kind == "account.rename"
-        {
-            let mut org = locked(app, &mut tx, org_id).await?;
-            if let Some(member) = org
-                .members
-                .get_mut(account)
-                .filter(|m| m.removed_at.is_none())
-            {
-                match app
-                    .app()
-                    .organization_request("GET", &[org_id, "accounts", account], None, None)
-                    .await
-                {
-                    Ok(summary) => {
-                        member.account = parse_account(&summary)?;
-                        org.version += 1;
-                        save_org(app, &mut tx, &org).await?;
-                    }
-                    Err(error) if error.status() == Some(404) => {}
-                    Err(error) => return Err(error.into()),
+/// Accounts says that events may be missing. It keeps them all, so it says that only after it went
+/// back to a backup. New events then have numbers that we have seen for others: so read from the
+/// first one, not from our cursor, and leave out what we have by its id.
+async fn read_all_events(app: &App) -> ApiResult<()> {
+    let mut after = 0;
+    loop {
+        let page = app.app().organization_events(after).await?;
+        let items = page["items"].as_array().cloned().unwrap_or_default();
+        if items.is_empty() {
+            return save_events(app, &[], Some(after)).await;
+        }
+        let events = items
+            .into_iter()
+            .map(|event| match event["cursor"].as_i64() {
+                Some(number) if number > after => {
+                    after = number;
+                    Ok((number, event))
                 }
+                _ => Err(internal("Accounts listed its events out of order")),
+            })
+            .collect::<ApiResult<Vec<_>>>()?;
+        save_events(app, &events, None).await?;
+    }
+}
+/// One at a time, oldest first. One that fails stays for the next round and holds up no other.
+async fn process_events(app: &App) -> ApiResult<()> {
+    let mut last = (i64::MIN, String::new());
+    while !app.stopping() {
+        let mut tx = app.begin_long().await?;
+        let next: Option<(i64, String, Value)> = sqlx::query_as("SELECT cursor,event_id,payload FROM accounts_event_inbox i WHERE NOT processed AND (cursor,event_id)>($1,$2) AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id) ORDER BY cursor,event_id LIMIT 1 FOR UPDATE SKIP LOCKED").bind(last.0).bind(&last.1).fetch_optional(&mut **tx).await?;
+        let Some((number, id, event)) = next else {
+            break;
+        };
+        match process_event(app, &mut tx, &id, &event).await {
+            Ok(()) => tx.commit().await?,
+            // Accounts is away, so the others would wait for it too.
+            Err(e) if matches!(e.0.status, 429 | 502..=504) => return Err(e),
+            Err(e) => {
+                tracing::warn!(code=%e.0.code,event=%id,"An Accounts event will be processed later");
             }
         }
-        live::changed(&mut tx, org_id).await?;
-        sqlx::query("UPDATE accounts_event_inbox SET processed=true WHERE event_id=$1")
-            .bind(field(&event, "event_id")?)
-            .execute(&mut **tx)
-            .await?;
+        last = (number, id);
     }
-    tx.commit().await?;
+    Ok(())
+}
+async fn process_event(
+    app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    event: &Value,
+) -> ApiResult<()> {
+    let org_id = field(event, "org_id")?;
+    let account = field(event, "account_uuid")?;
+    let kind = field(event, "kind")?;
+    let occurred = event["occurred_at"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|x| x.timestamp())
+        .unwrap_or_else(now);
+    sqlx::query("INSERT INTO audit_events(org_id,event_key,occurred_at,kind,actor,member,app,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(event_key) DO NOTHING").bind(org_id).bind(format!("accounts:{id}")).bind(occurred).bind(kind).bind(event["actor_id"].as_str().unwrap_or(account)).bind(account).bind(event["app_id"].as_str()).bind(event.get("details").cloned().unwrap_or(json!({}))).execute(&mut **tx).await?;
+    if kind.contains("profile")
+        || kind.contains("photo")
+        || kind.contains("id.changed")
+        || kind.contains("id_changed")
+        || kind == "account.rename"
+    {
+        let mut org = locked(app, tx, org_id).await?;
+        if let Some(member) = org
+            .members
+            .get_mut(account)
+            .filter(|m| m.removed_at.is_none())
+        {
+            match app
+                .app()
+                .organization_request("GET", &[org_id, "accounts", account], None, None)
+                .await
+            {
+                Ok(summary) => {
+                    member.account = parse_account(&summary)?;
+                    org.version += 1;
+                    save_org(app, tx, &org).await?;
+                }
+                Err(error) if error.status() == Some(404) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    live::changed(tx, org_id).await?;
+    sqlx::query("UPDATE accounts_event_inbox SET processed=true WHERE event_id=$1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 async fn expire_votes(app: &App) -> ApiResult<()> {
@@ -586,3 +658,6 @@ async fn expire_votes(app: &App) -> ApiResult<()> {
     tx.commit().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

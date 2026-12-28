@@ -21,7 +21,7 @@ TITLES = {"start": "The container: read-only, not root, 128 MB, only its own add
 
 
 def reads_of_events(seconds):
-    """How often Accounts is asked for its event list, per minute."""
+    """How often Accounts is asked for its event list, per minute. Only an older image does that: they are pushed."""
     last = near("received")["last"]
     time.sleep(seconds)
     return len(received("accounts", "/v1/internal/organizations/events", last)) * 60 / seconds
@@ -95,7 +95,7 @@ def point_3():
     state, db = kept(), Database(DATABASE)
     org, last = state["org"], near("delivered")["last"]
     rate = reads_of_events(30)
-    check(f"two copies ask Accounts for events not more often: {rate:.0f} a minute, one copy {state['rate']:.0f}", 0 < rate <= state["rate"] * 1.15 + 2)
+    check(f"two copies ask Accounts for events not more often: {rate:.0f} a minute, one copy {state['rate']:.0f}", rate <= state["rate"] * 1.15 + 2)
     names, started, call_number = [unique("mail") for _ in range(30)], time.time(), near("received")["last"]
     near("rule", service="accounts", path="/mail$", status=503, times=9)
     near("rule", service="accounts", path="/mail$", lose=True, times=2)
@@ -242,10 +242,11 @@ def ended(code, seconds):
 
 
 def killed():
-    """The host kills the copy that is asking Accounts for events. Which one it is stands in /tmp/holder."""
+    """The host kills the copy that receives Accounts' events, between saving one and acknowledging it. Which
+    one it is stands in /tmp/holder."""
     state = kept()
     org, member = state["org"], state["member"]
-    near("rule", service="accounts", path="/organizations/events$", delay=60)
+    near("rule", service="accounts", path="/events/ack$", delay=60)
     near("event", uuid=member.uuid, kind="account.photo")
     source = until(lambda: near("rules")["sources"][0], 30)
     addresses = [socket.gethostbyname(copy.split(":")[0]) for copy in COPIES]
@@ -254,11 +255,15 @@ def killed():
     Path("/tmp/holder").write_text(str(holder + 1))
     left = 1 - holder
 
-    def taken_over():
-        return len([e for e in org.logs(org.owner, copy=left) if e["kind"] == "account.photo"]) == 2
-    found = until(taken_over, 70, 1)
+    def photos():
+        return len([e for e in org.logs(org.owner, copy=left) if e["kind"] == "account.photo"])
+    time.sleep(1)
+    near("event", uuid=member.uuid, kind="account.photo")
+    until(lambda: photos() == 3, 80, 1)
     took = time.time() - started
-    check(f"copy {holder + 1} is killed while it reads Accounts' events: the other takes over after {took:.0f} s", found and took <= 50, took)
+    check(f"copy {holder + 1} is killed while it takes Accounts' events: the other takes over after {took:.0f} s", photos() == 3 and took <= 65, (photos(), took))
+    time.sleep(5)
+    check("and each event is in the log once", photos() == 3, photos())
     near("rules", clear=True)
     good(org.act(org.owner, "update", copy=left, name="After the kill"))
     check("the other copy goes on working", org.view(org.owner, copy=left)["org"]["name"] == "After the kill")
