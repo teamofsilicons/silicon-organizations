@@ -58,6 +58,9 @@ pub async fn run(app: App) {
             if let Err(e) = expire_votes(&app).await {
                 tracing::warn!(code=%e.0.code,"Vote expiration will retry");
             }
+            if let Err(e) = sessions::revoke_ended(&app).await {
+                tracing::warn!(code=%e.0.code,"Replaced session revocation will retry");
+            }
             pause(&app).await;
         }
     };

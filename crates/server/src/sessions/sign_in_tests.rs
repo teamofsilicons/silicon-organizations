@@ -1,6 +1,7 @@
 //! Website sign-in (`start` and `callback`) and replacement of an existing browser session,
 //! tested against a stand-in Accounts that enforces single-use codes and idempotent recovery.
 use super::*;
+use crate::integrations::tests::insert_org;
 use futures_util::FutureExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -9,6 +10,7 @@ const SITE: &str = "http://127.0.0.1";
 const ACCOUNTS_PAGES: &str = "https://accounts.example";
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const BOB: &str = "22222222-2222-4222-8222-222222222222";
+const CAROL: &str = "33333333-3333-4333-8333-333333333333";
 
 /// Stand-in Accounts for sign-in flows:
 /// - each authorization code works once, and the same Idempotency-Key replays the saved tokens;
@@ -58,8 +60,25 @@ fn mock_accounts_router(accounts: SharedAccounts) -> Router {
             "/v1/events/stream",
             get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
         )
-        .fallback(|| async { Json(json!({})) })
+        .fallback(mock_fallback)
         .with_state(accounts)
+}
+
+async fn mock_fallback(uri: axum::http::Uri, body: String) -> Response {
+    let sent: Value = serde_json::from_str(&body).unwrap_or_default();
+    if uri.path().ends_with("/accounts") {
+        return Json(json!({
+            "account": {
+                "uuid": CAROL,
+                "id": "c:carol.example",
+                "kind": "carbon",
+                "display_name": "Carol",
+            },
+            "slt": sent["invitation_proof"].is_string().then_some("short-lived"),
+        }))
+        .into_response();
+    }
+    Json(json!({})).into_response()
 }
 
 async fn mock_token(
@@ -106,6 +125,26 @@ async fn mock_token(
         return Json(json!({
             "access_token": new_access,
             "refresh_token": new_refresh,
+            "token_type": "Bearer",
+            "expires_in": 1800,
+        }))
+        .into_response();
+    }
+    if !form.contains_key("code") {
+        let mut a = accounts.lock().unwrap();
+        a.next_session += 1;
+        a.next_token += 1;
+        let session_id = a.next_session;
+        let n = a.next_token;
+        let access = format!("access-{session_id}-{n}");
+        let refresh = format!("refresh-{session_id}-{n}");
+        a.accesses
+            .insert(access.clone(), (session_id, CAROL.into()));
+        a.refreshes
+            .insert(refresh.clone(), (session_id, CAROL.into()));
+        return Json(json!({
+            "access_token": access,
+            "refresh_token": refresh,
             "token_type": "Bearer",
             "expires_in": 1800,
         }))
@@ -361,6 +400,21 @@ impl Site {
             back: format!("/v1/session/callback?code={code}&state={state}"),
             state,
         }
+    }
+
+    async fn sign_in(&self, account: &str, existing_session: Option<&str>) -> (String, Started) {
+        let started = self
+            .start("/v1/session/start", existing_session.unwrap_or(""), account)
+            .await;
+        let cookies = match existing_session {
+            Some(old) => format!("{old}; {}", started.cookie()),
+            None => started.cookie().to_owned(),
+        };
+        let r = self.get(0, &started.back, &cookies).await;
+        assert_eq!(r.status(), 303);
+        assert_eq!(r.headers()["location"], format!("{SITE}/"));
+        let session = session_cookie(&r).expect("sign-in must set a session cookie");
+        (session, started)
     }
 
     async fn who(&self, copy: usize, session: &str) -> Option<String> {
@@ -798,6 +852,309 @@ async fn return_to_takes_only_short_paths_of_the_page() -> anyhow::Result<()> {
             assert_eq!(done.status(), 303, "{path:?}");
             assert_eq!(done.headers()["location"], expected, "{path:?}");
         }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_replaced_sign_in_is_ended_without_delaying_the_new_one() -> anyhow::Result<()> {
+    Site::run(1, "http://127.0.0.1:8660", |site| async move {
+        // Browser 1 signs in as Alice; Browser 2 signs in as Bob.
+        let (alice, _) = site.sign_in(ALICE, None).await;
+        let (bob, _) = site.sign_in(BOB, None).await;
+        assert_eq!(site.who(0, &alice).await.as_deref(), Some(ALICE));
+        assert_eq!(site.who(0, &bob).await.as_deref(), Some(BOB));
+        assert_eq!(site.sessions_count().await, 2);
+
+        // Slow Accounts revocation must not delay the new sign-in.
+        site.accounts.lock().unwrap().revoke_delay = Duration::from_millis(1200);
+        let started_carol = site.start("/v1/session/start", &alice, CAROL).await;
+        let begun = std::time::Instant::now();
+        let done = site
+            .get(
+                0,
+                &started_carol.back,
+                &format!("{alice}; {}", started_carol.cookie()),
+            )
+            .await;
+        let took = begun.elapsed();
+        assert_eq!(done.status(), 303);
+        assert_eq!(done.headers()["location"], format!("{SITE}/"));
+        let carol = session_cookie(&done).expect("new sign-in succeeds");
+        assert!(
+            took < Duration::from_millis(800),
+            "revoking the replaced session delayed the new sign-in ({took:?})"
+        );
+
+        // Replaced session is immediately gone here; new session and other browser keep working.
+        assert_eq!(
+            site.who(0, &alice).await,
+            None,
+            "replaced session ends here immediately"
+        );
+        assert_eq!(site.who(0, &carol).await.as_deref(), Some(CAROL));
+        assert_eq!(site.who(0, &bob).await.as_deref(), Some(BOB));
+        assert_eq!(site.sessions_count().await, 2);
+
+        // Background revocation finishes at Accounts for Alice only, then clears the queue row.
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while site.accounts.lock().unwrap().revoked_tokens.is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        {
+            let a = site.accounts.lock().unwrap();
+            assert_eq!(
+                a.revoked_tokens.len(),
+                1,
+                "exactly Alice's refresh token was revoked"
+            );
+            assert!(a.revoked_sessions.contains(&1));
+            assert!(
+                !a.revoked_sessions.contains(&2),
+                "Bob's session was not revoked"
+            );
+            assert!(
+                !a.revoked_sessions.contains(&3),
+                "Carol's session was not revoked"
+            );
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM ended_browser_sessions")
+                .fetch_one(&site.db)
+                .await?;
+            if queued == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM ended_browser_sessions")
+            .fetch_one(&site.db)
+            .await?;
+        assert_eq!(queued, 0);
+
+        // Reloading Carol's finished callback must not end Carol's session.
+        let reload = site
+            .get(
+                0,
+                &started_carol.back,
+                &format!("{carol}; {}", started_carol.cookie()),
+            )
+            .await;
+        assert_eq!(reload.status(), 303);
+        assert_eq!(session_cookie(&reload), None);
+        assert_eq!(site.who(0, &carol).await.as_deref(), Some(CAROL));
+        assert_eq!(site.accounts.lock().unwrap().revoked_tokens.len(), 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_replaced_sign_in_is_ended_after_accounts_returns() -> anyhow::Result<()> {
+    Site::run(1, "http://127.0.0.1:8660", |site| async move {
+        let worker_app = site.apps[0].clone();
+        let worker = tokio::spawn(async move { worker::run(worker_app).await });
+
+        let (alice, _) = site.sign_in(ALICE, None).await;
+        site.accounts.lock().unwrap().revoke_down = true;
+        let (bob, _) = site.sign_in(BOB, Some(&alice)).await;
+
+        // Even while Accounts refuses revoke, the new sign-in works and Alice's is gone here.
+        assert_eq!(site.who(0, &alice).await, None);
+        assert_eq!(site.who(0, &bob).await.as_deref(), Some(BOB));
+        assert!(site.accounts.lock().unwrap().revoked_tokens.is_empty());
+
+        // The queued row keeps tokens sealed, never in plain text.
+        let queued: String = sqlx::query_scalar("SELECT token_cipher FROM ended_browser_sessions")
+            .fetch_one(&site.db)
+            .await?;
+        assert!(!queued.contains("access-") && !queued.contains("refresh-"));
+
+        // Give the first background attempt a moment to fail, then bring Accounts back.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        site.accounts.lock().unwrap().revoke_down = false;
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while site.accounts.lock().unwrap().revoked_tokens.is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            site.accounts.lock().unwrap().revoked_tokens.len(),
+            1,
+            "worker revokes the replaced session once Accounts returns"
+        );
+        assert_eq!(site.who(0, &bob).await.as_deref(), Some(BOB));
+
+        site.apps[0].stop.send_replace(true);
+        let _ = tokio::time::timeout(Duration::from_secs(3), worker).await;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_replaced_sign_in_during_renewal_is_ended_after_it_finishes() -> anyhow::Result<()> {
+    Site::run(1, "http://127.0.0.1:8660", |site| async move {
+        let (alice, _) = site.sign_in(ALICE, None).await;
+        // Force Alice's next request to renew, and make renewal slow so the row stays locked.
+        let alice_id = alice.split_once('=').unwrap().1;
+        sqlx::query("UPDATE browser_sessions SET access_expires_at=0 WHERE digest=$1")
+            .bind(digest(alice_id))
+            .execute(&site.db)
+            .await?;
+        site.accounts.lock().unwrap().refresh_delay = Duration::from_millis(600);
+
+        let renewing = {
+            let http = site.http.clone();
+            let url = format!("{}/v1/me", site.copies[0]);
+            let alice = alice.clone();
+            tokio::spawn(async move {
+                http.get(url)
+                    .header("origin", SITE)
+                    .header("cookie", alice)
+                    .send()
+                    .await
+            })
+        };
+        // Wait until renewal holds the row lock.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Replace Alice's session with Bob's: must not wait for Alice's slow renewal.
+        let started_bob = site.start("/v1/session/start", &alice, BOB).await;
+        let begun = std::time::Instant::now();
+        let done = site
+            .get(
+                0,
+                &started_bob.back,
+                &format!("{alice}; {}", started_bob.cookie()),
+            )
+            .await;
+        let took = begun.elapsed();
+        assert_eq!(done.status(), 303);
+        let bob = session_cookie(&done).expect("new sign-in succeeds without waiting on renewal");
+        assert!(
+            took < Duration::from_millis(400),
+            "replacing a renewing session waited on renewal ({took:?})"
+        );
+        let _ = renewing.await;
+
+        // After the renewal commits, the background task deletes the row and revokes the newest token.
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while site.accounts.lock().unwrap().revoked_tokens.is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(site.who(0, &alice).await, None);
+        assert_eq!(site.who(0, &bob).await.as_deref(), Some(BOB));
+        let a = site.accounts.lock().unwrap();
+        assert_eq!(a.revoked_tokens.len(), 1);
+        assert!(a.revoked_sessions.contains(&1));
+        assert!(!a.revoked_sessions.contains(&2));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_invitation_that_replaces_a_session_ends_the_old_one() -> anyhow::Result<()> {
+    Site::run(1, "http://127.0.0.1:8660", |site| async move {
+        let make_invite = async |db: &PgPool| -> anyhow::Result<String> {
+            let [owner, invite] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+            let org_id = format!("inv-{}", &invite[..8]);
+            let mut org = Organization::new(org_id.clone(), "Studio".into(), None, now());
+            org.members.insert(
+                owner.clone(),
+                serde_json::from_value(json!({
+                    "uuid": owner,
+                    "id": "c:owner.example",
+                    "kind": "carbon",
+                    "display_name": "Owner",
+                    "pfp_url": "",
+                    "org_id": org_id,
+                    "owner": true,
+                    "joined_at": now(),
+                }))?,
+            );
+            org.invites.insert(
+                invite.clone(),
+                serde_json::from_value(json!({
+                    "id": invite,
+                    "target": "carol@example.test",
+                    "handle": "carol",
+                    "invited_by": owner,
+                    "created_at": now(),
+                    "expires_at": now() + 9999,
+                    "status": "pending",
+                }))?,
+            );
+            insert_org(db, &org).await?;
+            sqlx::query("INSERT INTO invitations VALUES($1,$2,'carol@example.test','pending',$3)")
+                .bind(&invite)
+                .bind(&org_id)
+                .bind(now() + 9999)
+                .execute(db)
+                .await?;
+            Ok(invite)
+        };
+
+        // Replacing a session via POST /v1/session/work-invite ends the old one.
+        let (alice, _) = site.sign_in(ALICE, None).await;
+        let invite = make_invite(&site.db).await?;
+        let body = reqwest::Url::parse_with_params(
+            "http://a/",
+            [("invitation_id", &*invite), ("invitation_proof", "proof-1")],
+        )?
+        .query()
+        .unwrap()
+        .to_owned();
+        let done = site
+            .http
+            .post(format!("{}/v1/session/work-invite", site.copies[0]))
+            .header("origin", ACCOUNTS_PAGES)
+            .header("cookie", &alice)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await?;
+        assert_eq!(done.status(), 303);
+        let carol_1 = session_cookie(&done).expect("work-invite signs in");
+        assert_eq!(site.who(0, &alice).await, None);
+        assert_eq!(site.who(0, &carol_1).await.as_deref(), Some(CAROL));
+
+        // Replacing a session via POST /v1/invites/{id}/accept from our page also ends the old one.
+        let invite_2 = make_invite(&site.db).await?;
+        let accepted = site
+            .http
+            .post(format!("{}/v1/invites/{invite_2}/accept", site.copies[0]))
+            .header("origin", SITE)
+            .header("cookie", &carol_1)
+            .header("idempotency-key", "accept-replace")
+            .json(&json!({"invitation_proof": "proof-2"}))
+            .send()
+            .await?;
+        assert_eq!(accepted.status(), 200);
+        let carol_2 = session_cookie(&accepted).expect("accept signs in");
+        assert_eq!(site.who(0, &carol_1).await, None);
+        assert_eq!(site.who(0, &carol_2).await.as_deref(), Some(CAROL));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while site.accounts.lock().unwrap().revoked_tokens.len() < 2
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let a = site.accounts.lock().unwrap();
+        assert_eq!(a.revoked_tokens.len(), 2);
+        assert!(a.revoked_sessions.contains(&1));
+        assert!(a.revoked_sessions.contains(&2));
+        assert!(!a.revoked_sessions.contains(&3));
         Ok(())
     })
     .await

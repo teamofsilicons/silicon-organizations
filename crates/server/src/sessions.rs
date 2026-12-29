@@ -263,36 +263,223 @@ fn to_save(app: &App, tokens: &TokenResponse) -> ApiResult<(String, i64, i64)> {
     };
     Ok((sealed, access_until, until))
 }
-/// Saves a new sign-in inside `tx` and gives the browser its cookies.
+enum Retire {
+    None,
+    /// Already removed from `browser_sessions` and queued in `ended_browser_sessions`.
+    Queued(Vec<u8>),
+    /// Currently locked by an in-flight renewal; wait for it in the background, then end it.
+    Wait(Vec<u8>),
+}
+/// Moves a replaced session out of `browser_sessions` into `ended_browser_sessions` without waiting
+/// for an in-flight renewal.
+async fn queue_retire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    old: Vec<u8>,
+) -> ApiResult<Retire> {
+    let row = sqlx::query(
+        "SELECT token_cipher FROM browser_sessions WHERE digest=$1 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(&old)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(row) = row {
+        let cipher: String = row.get("token_cipher");
+        sqlx::query("DELETE FROM browser_sessions WHERE digest=$1")
+            .bind(&old)
+            .execute(&mut **tx)
+            .await?;
+        let at = now();
+        // Give the immediate background revocation a head start before the worker retries it.
+        sqlx::query(
+            "INSERT INTO ended_browser_sessions(digest,token_cipher,ended_at,attempts,next_at) \
+             VALUES($1,$2,$3,0,$4) \
+             ON CONFLICT(digest) DO UPDATE SET token_cipher=$2,ended_at=$3,attempts=0,next_at=$4",
+        )
+        .bind(&old)
+        .bind(cipher)
+        .bind(at)
+        .bind(at + 10)
+        .execute(&mut **tx)
+        .await?;
+        return Ok(Retire::Queued(old));
+    }
+    let locked: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM browser_sessions WHERE digest=$1)")
+            .bind(&old)
+            .fetch_one(&mut **tx)
+            .await?;
+    if locked {
+        Ok(Retire::Wait(old))
+    } else {
+        Ok(Retire::None)
+    }
+}
+fn spawn_retire(app: &App, retire: Retire) {
+    match retire {
+        Retire::None => {}
+        Retire::Queued(old) => {
+            let app = app.clone();
+            tokio::spawn(async move {
+                if let Err(e) = revoke_one(&app, &old).await {
+                    tracing::warn!(code = %e.0.code, "a replaced browser session will be revoked later");
+                }
+            });
+        }
+        Retire::Wait(old) => {
+            let app = app.clone();
+            tokio::spawn(async move {
+                if let Err(e) = finish_locked_retire(&app, &old).await {
+                    tracing::warn!(code = %e.0.code, "a replaced browser session will be ended later");
+                }
+            });
+        }
+    }
+}
+/// Waits for an in-flight renewal of a replaced session to commit, removes its newest row, and
+/// revokes it at Accounts.
+async fn finish_locked_retire(app: &App, old: &[u8]) -> ApiResult<()> {
+    let mut tx = app.begin_long().await?;
+    let row = sqlx::query("SELECT token_cipher FROM browser_sessions WHERE digest=$1 FOR UPDATE")
+        .bind(old)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(row) = row else {
+        tx.commit().await?;
+        return Ok(());
+    };
+    let cipher: String = row.get("token_cipher");
+    sqlx::query("DELETE FROM browser_sessions WHERE digest=$1")
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
+    let at = now();
+    sqlx::query(
+        "INSERT INTO ended_browser_sessions(digest,token_cipher,ended_at,attempts,next_at) \
+         VALUES($1,$2,$3,0,$4) \
+         ON CONFLICT(digest) DO UPDATE SET token_cipher=$2,ended_at=$3,attempts=0,next_at=$4",
+    )
+    .bind(old)
+    .bind(cipher)
+    .bind(at)
+    .bind(at + 10)
+    .execute(&mut **tx)
+    .await?;
+    tx.commit().await?;
+    revoke_one(app, old).await
+}
+async fn revoke_one(app: &App, old: &[u8]) -> ApiResult<()> {
+    let cipher: Option<String> =
+        sqlx::query_scalar("SELECT token_cipher FROM ended_browser_sessions WHERE digest=$1")
+            .bind(old)
+            .fetch_optional(&app.db)
+            .await?;
+    let Some(cipher) = cipher else {
+        return Ok(());
+    };
+    revoke_cipher(app, old, &cipher).await
+}
+async fn revoke_cipher(app: &App, old: &[u8], cipher: &str) -> ApiResult<()> {
+    let refresh = match app.unseal(cipher) {
+        Ok(tokens) if tokens["issuer"] == app.config.accounts_url.as_str() => {
+            tokens["refresh"].as_str().map(str::to_owned)
+        }
+        _ => None,
+    };
+    if let Some(refresh) = refresh
+        && let Err(e) = app.app().revoke(&refresh).await
+    {
+        sqlx::query(
+            "UPDATE ended_browser_sessions \
+             SET attempts=attempts+1,next_at=$2+LEAST(300,(1::bigint << LEAST(attempts,8))) \
+             WHERE digest=$1",
+        )
+        .bind(old)
+        .bind(now())
+        .execute(&app.db)
+        .await?;
+        tracing::warn!(
+            code = e.code(),
+            "a replaced browser session could not be revoked yet"
+        );
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM ended_browser_sessions WHERE digest=$1")
+        .bind(old)
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+/// Retries Accounts revocations for replaced browser sign-ins that could not be sent right away.
+pub async fn revoke_ended(app: &App) -> ApiResult<()> {
+    let at = now();
+    sqlx::query("DELETE FROM ended_browser_sessions WHERE ended_at<=$1")
+        .bind(at - LONGEST_SECONDS)
+        .execute(&app.db)
+        .await?;
+    let rows = sqlx::query(
+        "UPDATE ended_browser_sessions SET next_at=$2 \
+         WHERE digest IN ( \
+             SELECT digest FROM ended_browser_sessions \
+             WHERE next_at<=$1 ORDER BY next_at LIMIT 20 FOR UPDATE SKIP LOCKED \
+         ) RETURNING digest,token_cipher",
+    )
+    .bind(at)
+    .bind(at + 30)
+    .fetch_all(&app.db)
+    .await?;
+    for row in rows {
+        if app.stopping() {
+            break;
+        }
+        let old: Vec<u8> = row.get("digest");
+        let cipher: String = row.get("token_cipher");
+        revoke_cipher(app, &old, &cipher).await?;
+    }
+    Ok(())
+}
+/// Saves a new sign-in inside `tx`, retires any session this browser is replacing, and gives the
+/// browser its cookies.
 async fn begin_in(
     app: &App,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tokens: &TokenResponse,
+    replaced: Option<&str>,
     response: &mut Response,
-) -> ApiResult<()> {
+) -> ApiResult<Retire> {
     let id = random();
+    let new_digest = digest(&id);
     let (sealed, access_until, until) = to_save(app, tokens)?;
     sqlx::query("DELETE FROM browser_sessions WHERE expires_at<=$1")
         .bind(now())
         .execute(&mut **tx)
         .await?;
     sqlx::query("INSERT INTO browser_sessions(digest,token_cipher,access_expires_at,expires_at) VALUES($1,$2,$3,$4)")
-        .bind(digest(&id))
+        .bind(&new_digest)
         .bind(sealed)
         .bind(access_until)
         .bind(until)
         .execute(&mut **tx)
         .await?;
+    let retire = match replaced.map(digest).filter(|old| old != &new_digest) {
+        Some(old) => queue_retire(tx, old).await?,
+        None => Retire::None,
+    };
     let seconds = until - now();
     set_cookie(app, response, session_name(app), &id, seconds);
     set_cookie(app, response, HINT, "1", seconds);
-    Ok(())
+    Ok(retire)
 }
-/// Saves a new sign-in and gives the browser its cookies.
-async fn begin(app: &App, tokens: &TokenResponse, response: &mut Response) -> ApiResult<()> {
+/// Saves a new sign-in, ends any replaced session in the background, and gives the browser its cookies.
+async fn begin(
+    app: &App,
+    tokens: &TokenResponse,
+    replaced: Option<&str>,
+    response: &mut Response,
+) -> ApiResult<()> {
     let mut tx = app.db.begin().await?;
-    begin_in(app, &mut tx, tokens, response).await?;
+    let retire = begin_in(app, &mut tx, tokens, replaced, response).await?;
     tx.commit().await?;
+    spawn_retire(app, retire);
     Ok(())
 }
 async fn end(app: &App, id: &str) -> ApiResult<()> {
@@ -595,6 +782,7 @@ async fn callback(
         Exchange::Unavailable => return Ok(to_page(&app, "/?signin=unavailable")),
     };
     let mut response = to_page(&app, &return_to);
+    let replaced = cookie(&headers, session_name(&app));
     let mut tx = app.db.begin().await?;
     // Only the first request to finish this sign-in saves a session and hands out its cookie.
     let first = sqlx::query(
@@ -606,10 +794,13 @@ async fn callback(
     .await?
     .rows_affected()
         == 1;
-    if first {
-        begin_in(&app, &mut tx, &tokens, &mut response).await?;
-    }
+    let retire = if first {
+        begin_in(&app, &mut tx, &tokens, replaced.as_deref(), &mut response).await?
+    } else {
+        Retire::None
+    };
     tx.commit().await?;
+    spawn_retire(&app, retire);
     Ok(response)
 }
 /// Accounts' invitation page sends its proof with a form, to the site or straight here.
@@ -663,8 +854,9 @@ async fn work_invite(
     match accepted.get("tokens") {
         Some(tokens) => {
             let mut response = to_page(&app, &home);
+            let replaced = cookie(&headers, session_name(&app));
             let tokens = serde_json::from_value(tokens.clone()).map_err(internal)?;
-            begin(&app, &tokens, &mut response).await?;
+            begin(&app, &tokens, replaced.as_deref(), &mut response).await?;
             Ok(response)
         }
         None => with_query(
@@ -722,6 +914,7 @@ pub async fn answer_invite(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    let replaced = cookie(&headers, session_name(&app));
     let mut result = api::answer_invite(app.clone(), answer, headers, body).await?;
     let tokens = match page {
         Some(_) => result.as_object_mut().and_then(|r| r.remove("tokens")),
@@ -730,7 +923,7 @@ pub async fn answer_invite(
     let mut response = Json(result).into_response();
     if let Some(tokens) = tokens {
         let tokens = serde_json::from_value(tokens).map_err(internal)?;
-        begin(&app, &tokens, &mut response).await?;
+        begin(&app, &tokens, replaced.as_deref(), &mut response).await?;
     }
     Ok(response)
 }
