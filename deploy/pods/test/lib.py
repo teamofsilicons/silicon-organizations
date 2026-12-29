@@ -326,14 +326,19 @@ def quiet(db, seconds=60):
     return until(lambda: not waiting(db), seconds)
 
 
+def told(db, events=None):
+    """Whether everything that happened at Accounts until now has arrived and is worked through."""
+    events = near("state")["events"] if events is None else events
+    return (int(db.one("SELECT value FROM service_state WHERE key='accounts_cursor'") or 0) >= events
+            and db.one("SELECT count(*) FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id)") == "0")
+
+
 def settled(db):
-    """Until Accounts has been quiet for a few polls after its events are recorded."""
+    """Until Accounts has been quiet for a moment after its events are recorded."""
     state = [None, 0]
     def done():
         events = near("state")["events"]
-        settled_now = (int(db.one("SELECT value FROM service_state WHERE key='accounts_cursor'") or 0) >= events
-                       and db.one("SELECT count(*) FROM accounts_event_inbox i WHERE NOT processed AND EXISTS(SELECT 1 FROM organizations o WHERE o.org_id=i.org_id)") == "0")
-        if not settled_now:
+        if not told(db, events):
             state[:] = [events, 0]
             return False
         if state[0] == events:

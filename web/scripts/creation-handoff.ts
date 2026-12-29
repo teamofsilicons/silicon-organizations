@@ -18,7 +18,7 @@ async function main() {
     const errors: string[] = [];
     const secret = "synthetic-work-key-never-persist";
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.route("**/api/orgs/**", async (route) => {
+    await page.route("**/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let data: unknown = {};
       let status = 200;
@@ -35,7 +35,7 @@ async function main() {
         };
       else if (path.includes("/availability/")) data = { available: true };
       else if (
-        path === "/api/orgs/orgs" &&
+        path === "/v1/orgs" &&
         route.request().method() === "POST"
       ) {
         requests.push({
@@ -48,7 +48,7 @@ async function main() {
           stk: secret,
           work_account: { id: "si:bot.silicon-studio", kind: "silicon" },
         };
-      } else if (path === "/api/orgs/orgs/silicon-studio") {
+      } else if (path === "/v1/orgs/silicon-studio") {
         status = 403;
         data = {
           error: {

@@ -1,13 +1,28 @@
 name: Build and verify Organizations CLI packages
 
 on:
+  push:
+    branches: [staging]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency: # of the builds for staging only the newest counts
+  group: packages-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # Is there a new version? Then a push to staging builds it, and main publishes exactly these files (deploy/packages.toml).
+  plan:
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/packages.yml@main
+    with:
+      step: plan
+      by_hand: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
+
   package:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -49,3 +64,10 @@ jobs:
           path: silicon-organizations/dist/*
           if-no-files-found: error
           retention-days: 30
+
+  keep:
+    if: github.ref == 'refs/heads/staging'
+    needs: [plan, package]
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/packages.yml@main
+    with:
+      step: record

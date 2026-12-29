@@ -1,13 +1,15 @@
+import { backendUrl } from "./backend";
+
 /** Reconnecting transport for one account and one org. Never caches event data. */
 export interface LiveSource {
   addEventListener(type: string, listener: (event: MessageEvent) => void): void;
   close(): void;
 }
-/** Live updates come straight from the backend. This site's server gets an address for it that opens one stream, once. */
+/** The backend gives an address that opens one stream, once. */
 async function open(org: string): Promise<LiveSource> {
   const response = await fetch(
-    `/api/orgs/orgs/${encodeURIComponent(org)}/events/tickets`,
-    { method: "POST" },
+    backendUrl(`/v1/orgs/${encodeURIComponent(org)}/events/tickets`),
+    { method: "POST", credentials: "include" },
   );
   if (!response.ok) throw new Error(`No live updates (${response.status}).`);
   const { url } = await response.json();

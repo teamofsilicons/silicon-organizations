@@ -3,7 +3,6 @@ use crate::live::log_of_member;
 use std::collections::BTreeSet;
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/v1/auth/{kind}", post(auth))
         .route("/v1/me", get(me))
         .route("/v1/orgs", get(me).post(create))
         .route("/v1/creations/status", get(creation_status))
@@ -13,9 +12,13 @@ pub fn routes() -> Router<App> {
         .route("/v1/orgs/{org}/logs", get(logs))
         .route("/v1/orgs/{org}/publishing-policy", get(publishing_policy))
         .route("/v1/invites/{id}", get(invite))
-        .route("/v1/invites/{id}/{answer}", post(answer_invite))
+        .route("/v1/invites/{id}/{answer}", post(sessions::answer_invite))
         .route("/v1/apps", get(apps))
         .route("/v1/reports", post(report))
+}
+/// Sign-in for whoever keeps their own tokens. Our site uses `sessions` instead.
+pub fn tokens() -> Router<App> {
+    Router::new().route("/v1/auth/{kind}", post(auth))
 }
 pub(super) async fn lock_operation(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -39,7 +42,7 @@ async fn auth(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let key = key(&headers)?;
-    if matches!(kind.as_str(), "logout" | "sign-out") {
+    if kind == "logout" {
         let token = bearer(&headers).ok_or_else(|| {
             DomainError::new(
                 401,
@@ -959,12 +962,12 @@ async fn invite(
         json!({"can_accept":eligibility["can_accept"],"linking_required":eligibility["linking_required"],"id":i.id,"org_id":org.org_id,"org_name":org.name,"logo_url":org.logo_url,"handle":i.handle,"status":if i.status=="pending"&&i.expires_at<=now(){"expired"}else{&i.status},"expires_at":i.expires_at,"acceptance_url":i.acceptance_url,"linking_notice":"If the invited email is already on an account, or you were invited by c:id, your work account will be linked to that account."}),
     ))
 }
-async fn answer_invite(
-    State(app): State<App>,
-    Path((id, answer)): Path<(String, String)>,
+pub(super) async fn answer_invite(
+    app: App,
+    (id, answer): (String, String),
     headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+    body: Value,
+) -> ApiResult<Value> {
     if !matches!(answer.as_str(), "accept" | "decline") {
         return Err(DomainError::missing("Invitation action not found.").into());
     }
@@ -994,7 +997,7 @@ async fn answer_invite(
             validate_token_replay(&app, tokens).await?;
         }
         worker::drain_authority(&app, &op.id).await?;
-        return Ok(Json(r));
+        return Ok(r);
     }
     let mut tx = app.begin_long().await?;
     if let Some(r) = lock_operation(&mut tx, &op.id).await? {
@@ -1004,7 +1007,7 @@ async fn answer_invite(
             validate_token_replay(&app, tokens).await?;
         }
         worker::drain_authority(&app, &op.id).await?;
-        return Ok(Json(result));
+        return Ok(result);
     }
     let org_id: Option<String> = sqlx::query_scalar("SELECT org_id FROM invitations WHERE id=$1")
         .bind(&id)
@@ -1143,7 +1146,7 @@ async fn answer_invite(
     finish(&app, &mut tx, &op.id, &result).await?;
     tx.commit().await?;
     worker::drain_authority(&app, &op.id).await?;
-    Ok(Json(result))
+    Ok(result)
 }
 async fn logs(
     State(app): State<App>,

@@ -1,6 +1,6 @@
 # Organizations site
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -8,13 +8,12 @@ The site where people manage their organizations: a landing page, the signed-in 
 
 ## How it works
 
-1. `app/page.tsx` looks for a sign-in. A visitor without one gets the landing page. For a signed-in person the server first reads their account and organization (`lib/server/preload.ts`), so the page arrives filled in.
-2. **Sign in:** `app/auth/start` sends the browser to Accounts, and `app/auth/callback` exchanges the answer for tokens through the API.
-3. `lib/server/session.ts` keeps those tokens encrypted in a store that only this server reads. The browser holds only a sealed cookie that finds them.
-4. The page calls `/api/orgs/...` on this site. `app/api/orgs/[...path]/route.ts` adds the token and passes the request to the backend. It refuses changes that come from another site, and blocks internal paths.
-5. For live updates the page asks this site for a ticket, then listens to the backend itself (`lib/live-stream.ts`). A ticket opens one stream, once. After "something changed" the page reads its data again.
+1. The site only draws pages. The sign-in and all data are at the [backend](../crates/server/README.md), and the pages call it themselves (`lib/api.ts`). The site never passes a request on.
+2. **Sign in:** `/auth/start` and `/auth/callback` only redirect the browser to the backend, which talks to Accounts and gives the browser a cookie for its own address. No token ever reaches the browser or this site.
+3. Beside that cookie the backend sets `so_signed_in` for this site. `app/page.tsx` looks for it: with it the server sends the app, without it the landing page. It proves nothing. If the sign-in has ended after all, the app says so, and the backend removes the cookie.
+4. For live updates the page asks the backend for a ticket, then listens there (`lib/live-stream.ts`). A ticket opens one stream, once. After "something changed" the page reads its data again.
 
-The site runs on Vercel and calls only backends. It answers no API calls for other apps.
+The site runs on Vercel.
 
 The API decides every right. The site only shows what the API says a person may do.
 
@@ -36,7 +35,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 
 The site opens at `http://localhost:8661` and needs the API; see [local development](../docs/development.md).
 
-With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff` and `test:creation-layout` check creating a Silicon in a real browser with prepared answers. Give the site and the script the same `ORGANIZATIONS_SESSION_KEY` and `ORGANIZATIONS_SESSION_DIR`, set `SCREENS_BASE` to the site, and give both the same `SILICON_ORGANIZATIONS_BACKEND_URL` on a closed port. `pnpm screens` takes screenshots at two widths. `tsx scripts/page-weight.ts` reports what each page downloads.
+With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff`, `test:creation-intent` and `test:creation-layout` check creating an organization and a Silicon in a real browser with prepared answers. They answer for the backend themselves. Set `SCREENS_BASE` to the site, and give the site a `SILICON_ORGANIZATIONS_BACKEND_URL` on a closed port. `pnpm screens` takes screenshots at two widths. `pnpm exec tsx scripts/page-weight.ts` reports what each page downloads.
 
 ## Settings and addresses
 
@@ -44,25 +43,20 @@ With the site running, `pnpm test:ux`, `test:recovery`, `test:handoff` and `test
 
 | Setting | What it is |
 | --- | --- |
-| `SILICON_ORGANIZATIONS_URL` | This site, exactly as browsers see it |
-| `SILICON_ORGANIZATIONS_BACKEND_URL` | The Organizations backend |
-| `SILICON_ACCOUNTS_BACKEND_URL` | The Accounts backend. A company with its own Accounts sets only this |
-| `SILICON_ACCOUNTS_URL` | Where people sign in, only to replace what the Accounts backend says |
+| `SILICON_ORGANIZATIONS_BACKEND_URL` | The Organizations backend, as browsers reach it. Its host must be this site's host or one below it, or the sign-in cookies do not work |
+| `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_ACCOUNTS_URL` | Only for the link to Accounts in the menu. A company with its own Accounts sets the first, and the page is asked there |
 | `SILICON_BRIEFCASE_URL`, `SILICON_DEVELOPERS_URL`, `SILICON_WWW_URL` | Links that people open |
-| `ORGANIZATIONS_SESSION_KEY` | Secret. 32 random bytes as base64url; required in production |
-| `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION`, `REFRESH_STATE_ROLE_ARN` | The DynamoDB table for sign-ins and the role to use; required on Vercel |
-| `ORGANIZATIONS_SESSION_DIR` | Without that table, a private folder for sign-ins that survives releases |
 
 ## Where data is kept
 
-Only sign-ins are kept here, encrypted: in DynamoDB, or in one SQLite file in `ORGANIZATIONS_SESSION_DIR`. Everything else is in the backend.
+Nothing is kept here, and there are no secrets. Everything is in the backend.
 
 ## Things that surprise people
 
-- A new `ORGANIZATIONS_SESSION_KEY`, an empty store, or a new Organizations or Accounts backend address signs everyone out.
-- Every change to a sign-in replaces only the version it read, so any number of servers can share the store.
-- A renewal of the sign-in is saved before it is sent, and repeated with the same key after a failure. A signed-out session leaves a marker, so an old cookie cannot bring it back.
+- On your own computer open both as `localhost`. `127.0.0.1` is another site to a browser, so the cookies would not arrive.
+- The backend answers a page with cookies only when `SILICON_ORGANIZATIONS_URL` *there* is exactly this site's address. A preview on another address cannot sign in.
+- `/api/orgs/logos/<id>` only redirects to the backend. Other apps saved such links before the backend had its own address.
 - A Silicon's new key is shown once, in the dialog that made it, and is removed from memory afterwards.
-- An invitation proof arrives from Accounts in a form post to `/auth/work-invite`, so it never appears in an address.
+- An invitation proof arrives from Accounts in a form post to `/auth/work-invite`, which sends the browser on to the backend with the same form. It never appears in an address.
 - The site stays in light mode and records no usage data.
 - `/docs` shows the files in the main `docs/` folder. Change them there.

@@ -85,7 +85,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
             "The home must already exist. Each home has its own private Organizations session and recovery journal. Changing the service URL requires a fresh sign-in; tokens are never forwarded to a different server."
         }
         "orgs" => {
-            "Create from a personal Carbon or Silicon. Organization management uses your linked work account. Owners control org details, app policy and the admin-team permission switches. List/show reflects your current role. Use --logo-file for a still PNG, JPEG or WebP up to 2 MB, or --logo for an HTTPS URL; choose one. Images must be at most 4 million pixels and 4096 pixels per side. Uploads and the parent change have separate stable recovery keys: retry the same command with the unchanged file after a connection failure. Unattached uploads expire after 24 hours."
+            "Create from a personal Carbon or Silicon. Organization management uses your linked work account. Owners and admins change org details and app policy; only owners set the switches of what admins may do with teams. List/show reflects your current role. Use --logo-file for a still PNG, JPEG or WebP up to 2 MB, or --logo for an HTTPS URL; choose one. Images must be at most 4 million pixels and 4096 pixels per side. Uploads and the parent change have separate stable recovery keys: retry the same command with the unchanged file after a connection failure. Unattached uploads expire after 24 hours."
         }
         "invites" => {
             "Targets are a verified email address or c:handle. Org admins can invite; team admins can invite only into their teams. Admin roles need Manage admins. Invite acceptance must use the intended recipient identity; an already-owned email is linked to that identity. Unowned email onboarding creates only the work account. Invites expire after two weeks."
@@ -109,7 +109,7 @@ fn enrich(cmd: Command, path: &str) -> Command {
             "Org admins and the relevant team admins act within the configured permissions. An admin team grants org-admin authority; membership requires Manage admins. Ordinary team admins cannot grant themselves broader org authority. Team UUIDs come from teams list."
         }
         "access" => {
-            "Org access modes are everywhere, only and except. Owners set the org baseline. Team/member extras add apps; exclusions from every applicable level override all grants. Accounts and Organizations always remain accessible. Team admins can only tighten their teams' restrictions. Policy changes revoke forbidden app access."
+            "Org access modes are everywhere, only and except. Owners and admins set the org baseline. Team/member extras add apps; exclusions from every applicable level override all grants. Accounts and Organizations always remain accessible. Team admins can only tighten their teams' restrictions. Policy changes revoke forbidden app access."
         }
         "logs" => {
             "Org admins see org logs; team admins see events scoped to their teams' members. Ordinary members cannot read logs. Filters combine. --output exports all matching pages and refuses to overwrite an existing file. Open removal votes remain hidden from their target."
@@ -124,10 +124,10 @@ fn enrich(cmd: Command, path: &str) -> Command {
             "Documentation is bundled inside this CLI and the Rust package and works offline. Topics: index, guide, model, api, integrations. The integrations guide explains how apps reuse their Accounts sessions for organization membership and management."
         }
         "action" => {
-            "Call any documented public org action. The server enforces the same role rules as dedicated commands. See docs api for JSON fields. Internal Accounts service bridges are intentionally unavailable."
+            "Call any documented public org action. The server enforces the same role rules as dedicated commands. The fields of each action are at https://organizations.teamofsilicons.com/docs/interfaces. Internal Accounts service bridges are intentionally unavailable."
         }
         _ => {
-            "Run branch --help for command-specific examples. Use docs guide for workflows and docs api for every public action. UUID placeholders come from the matching list/show command."
+            "Run branch --help for command-specific examples. Use docs guide for workflows and docs api for the API. UUID placeholders come from the matching list/show command."
         }
     };
     let help = format!(

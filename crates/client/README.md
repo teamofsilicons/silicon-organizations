@@ -1,6 +1,6 @@
 # Rust client
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -40,4 +40,4 @@ Nowhere. The caller keeps tokens.
 ## Things that surprise people
 
 - Every change takes an idempotency key. After a timeout, send the same key and the same input again.
-- Edit the guides in the main `docs/` folder, then copy them here. The check above fails when they differ.
+- Edit the guides in the main `docs/` folder, then copy them here. The check above fails when they differ, but it does not look at `app-integrations.md`.

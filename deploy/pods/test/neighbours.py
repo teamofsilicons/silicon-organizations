@@ -38,6 +38,7 @@ LOCK = threading.RLock()
 ACCOUNTS, LINKS, FAMILIES, ACCESS, REFRESH, SLTS, CODES, PROOFS = {}, {}, {}, {}, {}, {}, {}, {}
 PROJECTIONS, POLICIES, INVITATIONS, RECEIPTS = {}, {}, {}, {}
 EVENTS, RECEIVED, DELIVERED, RULES = [], [], [], []
+FEED = {"acked": None, "stream": 0}  # how far the receiver of the events is, and which stream it has
 TYPES, GRANTS, TING_KEYS, RECEIVERS = {}, set(), {}, {}
 BOOKS, PHOTOS = {}, {}
 
@@ -133,6 +134,9 @@ def owner_of_email(email):
 def record(account, kind, actor=None, app=None, details=None):
     if not account["org_id"]:
         return
+    # As the real one: it never names a personal account, or one of another organization.
+    if actor and ACCOUNTS.get(actor, {}).get("org_id") != account["org_id"]:
+        actor = None
     EVENTS.append({"cursor": len(EVENTS) + 1, "event_id": str(uuid.uuid4()), "org_id": account["org_id"],
                    "account_uuid": account["uuid"], "actor_id": actor or account["uuid"], "app_id": app, "kind": kind,
                    "details": details or {}, "occurred_at": stamp()})
@@ -257,6 +261,13 @@ def accounts(call):
     app = app_of(call)
     if path.startswith("/v1/oauth/"):
         return oauth(call, app)
+    if (method, path) == ("POST", "/v1/events/ack"):
+        if (app, body.get("feed"), body.get("receiver")) != (ORGANIZATIONS, "work_events", "organizations"):
+            raise Refused(404, "receiver_not_found")
+        if body["id"] > len(EVENTS):
+            raise Refused(422, "unknown_event_id")
+        FEED["acked"] = max(FEED["acked"] or 0, body["id"])
+        return 204, b""
     if path == "/v1/proofs/user-verification":
         account, family = verify_access(text(body, "subject_token"))
         if family["app"] != app:
@@ -953,6 +964,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
         Receiver(self.connection, self.client_address[0]).run()
 
+    def push(self, call):
+        """The stream of Accounts' events. The newest one has the receiver, and starts after what was acknowledged."""
+        app, query = app_of(call), call["query"]
+        if (app, query.get("feed"), query.get("receiver")) != (ORGANIZATIONS, "work_events", "organizations"):
+            raise Refused(403, "organizations_service_required")
+        with LOCK:
+            if FEED["acked"] is None:
+                FEED["acked"] = int(query["after"])
+            FEED["stream"] += 1
+            mine, at, ready, spoke = FEED["stream"], FEED["acked"], False, time.time()
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b": connected\nretry: 5000\n\n")
+        while True:
+            with LOCK:
+                news, replaced = EVENTS[at:], FEED["stream"] != mine
+            frames = "".join(f"event: {e['kind']}\ndata: {json.dumps(e)}\nid: {e['cursor']}\n\n" for e in news)
+            at += len(news)
+            if not ready:
+                frames, ready = frames + "event: ready\ndata: {}\n\n", True
+            if replaced:
+                frames = 'event: stream.closed\ndata: {"message":"A newer stream has this name.","reason":"replaced"}\n\n'
+            elif time.time() - spoke > 15:
+                frames += ": heartbeat\n\n"
+            if frames:
+                self.wfile.write(frames.encode())
+                spoke = time.time()
+            if replaced:
+                return
+            time.sleep(0.05)
+
     def serve(self):
         service = self.server.service
         address = urllib.parse.urlsplit(self.path)
@@ -978,6 +1023,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 call["body"] = dict(urllib.parse.parse_qsl(raw.decode())) if form else json.loads(raw)
             if rule and rule.get("status"):
                 raise Refused(rule["status"], "test_outage", "A test makes this service fail.")
+            if (service, call["path"]) == ("accounts", "/v1/events/stream"):
+                return self.push(call)
             with LOCK:
                 status, value = SERVICES[service][1](call)
         except OAuthRefused as refused:

@@ -1,10 +1,8 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import {
-  HydrationBoundary,
   QueryClient,
   QueryClientProvider,
-  type DehydratedState,
 } from "@tanstack/react-query";
 import {
   SiliconImg,
@@ -15,39 +13,38 @@ import {
   ToastStack,
   ToastStackProvider,
 } from "@teamofsilicons/silicon-ui/toast-stack";
+import { setBackend } from "@/lib/backend";
 
 /** Photos and logos come from other sites, which need not learn where they are shown. */
 const Picture = (props: SiliconImageProps) => (
   <SiliconImg {...props} referrerPolicy="no-referrer" />
 );
 
-/** `state` is what the server already read, so the first page draws without asking again. */
+/** `backend` is the address this page calls. */
 export function Providers({
   children,
-  state,
+  backend,
 }: {
   children: ReactNode;
-  state?: DehydratedState;
+  backend: string;
 }) {
-  const [client] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: { staleTime: 10000, refetchOnWindowFocus: true, retry: 1 },
-          mutations: { retry: false },
-        },
-      }),
-  );
+  const [client] = useState(() => {
+    setBackend(backend);
+    return new QueryClient({
+      defaultOptions: {
+        queries: { staleTime: 10000, refetchOnWindowFocus: true, retry: 1 },
+        mutations: { retry: false },
+      },
+    });
+  });
   return (
     <QueryClientProvider client={client}>
-      <HydrationBoundary state={state}>
-        <SiliconProvider image={Picture}>
-          <ToastStackProvider>
-            {children}
-            <ToastStack />
-          </ToastStackProvider>
-        </SiliconProvider>
-      </HydrationBoundary>
+      <SiliconProvider image={Picture}>
+        <ToastStackProvider>
+          {children}
+          <ToastStack />
+        </ToastStackProvider>
+      </SiliconProvider>
     </QueryClientProvider>
   );
 }

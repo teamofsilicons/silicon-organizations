@@ -30,8 +30,9 @@ import {
   NavSection,
 } from "@teamofsilicons/silicon-ui/nav-list";
 import { PageBar } from "@teamofsilicons/silicon-ui/page-bar";
+import { useToastStack } from "@teamofsilicons/silicon-ui/toast-stack";
 import { Mark } from "@/components/mark";
-import { ApiError, useMe, useOrganization } from "@/lib/api";
+import { api, ApiError, message, useMe, useOrganization } from "@/lib/api";
 import {
   contactsHref,
   followLink,
@@ -100,6 +101,8 @@ function sectionsFor(caps: OrgDetail["capabilities"] | undefined) {
 export function Workspace({ briefcase }: { briefcase: string }) {
   const params = useSearchParams();
   const me = useMe();
+  // Asked for together with the account, not after it.
+  useOrganization(params.get("org"));
   if (me.data) return <SignedIn me={me.data} briefcase={briefcase} />;
   if (me.error instanceof ApiError && me.error.status === 401)
     return (
@@ -141,6 +144,7 @@ function SignedIn({ me, briefcase }: { me: Me; briefcase: string }) {
   const requested = params.get("section") ?? "overview";
   const { account } = me;
   const work = orgOf(account);
+  const { toast } = useToastStack();
   const detail = useOrganization(selected);
   useLiveUpdates(selected === work ? selected : null, account.uuid);
 
@@ -191,9 +195,10 @@ function SignedIn({ me, briefcase }: { me: Me; briefcase: string }) {
       new URL(signIn(query ? `/?${query}` : "/"), window.location.origin),
     );
   const signOut = () =>
-    (
-      document.getElementById("org-sign-out") as HTMLFormElement
-    ).requestSubmit();
+    void api("/session/sign-out", { method: "POST" }).then(
+      () => window.location.assign(new URL("/", window.location.origin)),
+      (error) => toast({ type: "error", title: message(error) }),
+    );
   const orgName = detail.data?.org.name ?? selected;
 
   const commands = [
@@ -410,7 +415,6 @@ function SignedIn({ me, briefcase }: { me: Me; briefcase: string }) {
           </>
         )}
       </AppShell>
-      <form id="org-sign-out" action="/auth/sign-out" method="post" hidden />
       <Dialog
         open={creating}
         onOpenChange={(open) => {

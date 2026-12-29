@@ -9,7 +9,7 @@ async function main() {
       const context = await browser.newContext();
       if (signedIn) await signIn(context, base);
       const page = await context.newPage();
-      await page.route("**/api/orgs/**", (route) =>
+      await page.route("**/v1/**", (route) =>
         route.fulfill({
           json: {
             account: { uuid: "a", id: "c:a", kind: "carbon", display_name: "A" },

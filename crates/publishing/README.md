@@ -1,6 +1,6 @@
 # Publishing rules
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -14,7 +14,7 @@ Everything is in `src/lib.rs`.
 2. The app keeps a `ResourcePolicy` beside each thing it stores: who may use it, and any extra grants.
 3. `Context::allows` combines the two. If the person may use that product at all, owners and admins may do everything. Others need a grant, to them or to their team.
 
-`lookup_publisher` finds the organization that something can be published under. [`CHANGELOG.md`](CHANGELOG.md) lists what each version added.
+`lookup_publisher` finds the organization that something can be published under. All calls share one HTTP client, so they reuse open connections; no answer is kept. [`CHANGELOG.md`](CHANGELOG.md) lists what each version added.
 
 ## Run and test
 

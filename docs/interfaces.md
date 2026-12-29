@@ -19,7 +19,7 @@ const { account, organizations, invites } = await response.json();
 
 Use `account.uuid` to scope cached data. A personal account creates organizations and receives invitations. Creation returns `work_account` and `switch_account_required`. Have the user select that work account through Accounts before opening its management view. `GET /me` also lists linked work accounts for selection. Possessing a personal token for the same person grants no work-account role. Refresh the Interface session through Accounts and read its replacement app token. Keep app secrets, STKs and refresh credentials out of browser URLs and logs.
 
-Organizations checks live Accounts introspection for an active access token, the Organizations client ID and its subject. Its Accounts bridge verifies the actor and the subject must match. Callers receive 401 for ended access, 403 for missing resource permissions and 503 when verification is unavailable. Clear private UI state on account changes and ended access.
+Organizations asks Accounts about the token on every request. Only a live access token issued for `silicon-organizations`, of an active account, is accepted. Callers receive 401 for ended access, 403 for missing resource permissions and 503 when verification is unavailable. Clear private UI state on account changes and ended access.
 
 ## Open the workspace
 
@@ -97,11 +97,11 @@ Send JSON with the named `action` and fields below to `POST /orgs/{org}/actions`
 
 ## Paging, events and recovery
 
-People and Contacts use `limit` (1–200, default 50) and `offset` (default 0). Continue with `next_offset` until null. Search and ranking precede pagination. Org/member/team snapshots are returned together. Logs accept `member`, `team`, `kind` prefix, `app`, `from` and `to` (Unix seconds or RFC 3339). Follow `next_cursor` as `after` while `has_more` is true, even through an empty filtered page. The default log limit is 1,000 and the maximum is 10,000.
+People and Contacts use `limit` (1–200, default 50) and `offset` (default 0). Continue with `next_offset` until null. Search and ranking precede pagination. Org/member/team snapshots are returned together. Logs accept `member`, `team`, `kind` prefix, `app`, `from` and `to` (Unix seconds or RFC 3339). They come oldest first: follow `next_cursor` as `after` while `has_more` is true, even through an empty filtered page. With `order=desc` they come newest first, and `next_cursor` goes into `before`. The default log limit is 1,000 and the maximum is 10,000.
 
 Every keyed POST/PATCH takes one stable `Idempotency-Key` of 1–200 characters per logical change. Reuse the same key and body after a timeout. New actions use fresh keys. JSON request bodies are limited to 1 MiB. Domain errors include `error.code`, `message` and `hint`. Malformed transport input can return plain text. Handle invalid input (400/422), permission changes (401/403), missing resources (404) and conflicts (409) before retrying. Back off on 429/503 and honor `Retry-After` when present.
 
-Stream `GET /orgs/{org}/events` with the bearer and `Accept: text/event-stream`. Refetch the authorized view and logs on `ready` and `refresh`. Clear private state on `closed`. On `reconnect`, `unavailable` or network loss, reconnect with bounded backoff. Streams rotate after five minutes, recheck authority regularly and allow 128 live views per API process. The stream supplies change hints. Audit history comes from the logs endpoint. Lifecycle notifications are delivered by Silicon Ting.
+Stream `GET /orgs/{org}/events` with the bearer and `Accept: text/event-stream`. Refetch the authorized view and logs on `ready` and `refresh`. Clear private state on `closed`. On `reconnect`, `unavailable` or network loss, reconnect with bounded backoff. Streams rotate after four to five minutes, recheck authority regularly and allow 128 live views per API process. The stream supplies change hints. Audit history comes from the logs endpoint. Lifecycle notifications are delivered by Silicon Ting.
 
 Direct app sessions also have `/auth/slt`, `/auth/code`, `/auth/refresh` and `/auth/logout`. Interfaces manage their own refresh and sign-out through Accounts. Other installed apps can use a smaller management surface with their own app token. [Direct authentication and live API](api.md) · [App sessions and publishing integrations](app-integrations.md).
 

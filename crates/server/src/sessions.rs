@@ -1,0 +1,591 @@
+//! Sign-ins of the Organizations site. A browser keeps a random id in a cookie on this address. The
+//! Accounts tokens stay here, sealed, and are renewed here. Whoever sends a bearer token of their own
+//! never comes near this.
+use super::*;
+use axum::{
+    Extension, Form,
+    extract::Request,
+    http::{HeaderValue, Method, header},
+    middleware::Next,
+    response::Redirect,
+};
+use silicon_accounts_client::types::TokenResponse;
+
+/// How long a browser has to finish a sign-in it started.
+const SIGN_IN_SECONDS: i64 = 600;
+/// Accounts ends every sign-in after 900 days.
+const LONGEST_SECONDS: i64 = 900 * 24 * 3600;
+/// Tells the site that this browser is signed in, so that it knows which page to send. It proves
+/// nothing.
+const HINT: &str = "so_signed_in";
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/v1/session/start", get(start))
+        .route("/v1/session/callback", get(callback))
+        .route("/v1/session/work-invite", post(work_invite))
+        .route("/v1/session/sign-out", post(sign_out))
+}
+
+/// Marks a request that our own page sent without a token of its own. Its answer holds no token.
+#[derive(Clone)]
+pub struct FromPage;
+/// Marks an answer that refused the sign-in itself, see `ApiError`.
+#[derive(Clone)]
+pub struct SignInEnded;
+
+/// Lets a browser session stand in for a bearer token.
+pub async fn signed_in(
+    State(app): State<App>,
+    mut request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let headers = request.headers();
+    if headers.contains_key(header::AUTHORIZATION) {
+        return Ok(next.run(request).await);
+    }
+    let session = cookie(headers, session_name(&app));
+    let page = from_page(&app, headers);
+    if !page {
+        let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+        if session.is_some() && !reads {
+            return Err(foreign());
+        }
+        // Another site gets no answer from our cookie. A picture or a download names no origin.
+        if headers.contains_key(header::ORIGIN) || !reads {
+            return Ok(next.run(request).await);
+        }
+    }
+    let known = session.is_some() || cookie(headers, HINT).is_some();
+    let token = match &session {
+        Some(id) => access_token(&app, id).await?,
+        None => None,
+    };
+    let live = token.is_some();
+    if let Some(token) = token {
+        let bearer = format!("Bearer {token}").parse().map_err(internal)?;
+        request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    }
+    if page {
+        request.extensions_mut().insert(FromPage);
+    }
+    let mut response = next.run(request).await;
+    let refused = response.extensions().get::<SignInEnded>().is_some();
+    if refused && let Some(id) = &session {
+        end(&app, id).await?;
+    }
+    if known && response.status() == StatusCode::UNAUTHORIZED && (refused || !live) {
+        forget(&app, &mut response);
+    }
+    Ok(response)
+}
+/// Any site may call with a bearer token, as standalone Interfaces do. Only our own page may also send
+/// its cookie, and only it is told so.
+pub async fn page_credentials(State(app): State<App>, request: Request, next: Next) -> Response {
+    let page = from_page(&app, request.headers());
+    let mut response = next.run(request).await;
+    if page && let Ok(origin) = HeaderValue::from_str(&app.config.public_url) {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
+}
+fn from_page(app: &App, headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ORIGIN)
+        .is_some_and(|origin| origin.as_bytes() == app.config.public_url.as_bytes())
+}
+fn foreign() -> ApiError {
+    DomainError::new(
+        403,
+        "invalid_origin",
+        "This action must come from Silicon Organizations.",
+        "Open the Organizations site, or send an access token without cookies.",
+    )
+    .into()
+}
+
+fn secure(app: &App) -> bool {
+    app.config.backend_url.starts_with("https://")
+}
+// The prefix keeps other subdomains from setting these. Browsers take it only over HTTPS.
+fn session_name(app: &App) -> &'static str {
+    if secure(app) {
+        "__Host-so_session"
+    } else {
+        "so_session"
+    }
+}
+fn flow_name(app: &App) -> &'static str {
+    if secure(app) {
+        "__Host-so_signin"
+    } else {
+        "so_signin"
+    }
+}
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == name && !value.is_empty()).then(|| value.to_owned())
+        })
+}
+fn set_cookie(app: &App, response: &mut Response, name: &str, value: &str, seconds: i64) {
+    let secure = if secure(app) { "; Secure" } else { "" };
+    let domain = match hint_domain(&app.config) {
+        Some(site) if name == HINT => format!("; Domain={site}"),
+        _ => String::new(),
+    };
+    let cookie = format!(
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{domain}{secure}"
+    );
+    if let Ok(cookie) = cookie.parse() {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+}
+/// The site's host, when this one is below it. A cookie for it reaches both.
+fn hint_domain(config: &Config) -> Option<String> {
+    let host = |address: &str| Some(reqwest::Url::parse(address).ok()?.host_str()?.to_owned());
+    let (site, backend) = (host(&config.public_url)?, host(&config.backend_url)?);
+    backend.ends_with(&format!(".{site}")).then_some(site)
+}
+/// Whether the site can see that somebody is signed in.
+pub fn site_sees_hint(config: &Config) -> bool {
+    let host = |address: &str| {
+        reqwest::Url::parse(address)
+            .ok()?
+            .host_str()
+            .map(str::to_owned)
+    };
+    hint_domain(config).is_some() || host(&config.public_url) == host(&config.backend_url)
+}
+fn forget(app: &App, response: &mut Response) {
+    set_cookie(app, response, session_name(app), "", 0);
+    set_cookie(app, response, HINT, "", 0);
+}
+fn random() -> String {
+    let mut bytes = [0u8; 32];
+    aes_gcm::aead::OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+fn digest(id: &str) -> Vec<u8> {
+    Sha256::digest(id).to_vec()
+}
+
+struct Saved {
+    access: String,
+    refresh: String,
+    access_until: i64,
+    until: i64,
+}
+/// None for a session that ended. Tokens go only to the Accounts that issued them: with another one, or
+/// with a new key, people sign in again.
+async fn read<'c>(
+    app: &App,
+    db: impl sqlx::PgExecutor<'c>,
+    digest: &[u8],
+    lock: Lock,
+) -> ApiResult<Option<Saved>> {
+    let row = sqlx::query(match lock {
+        Lock::None => {
+            "SELECT token_cipher,access_expires_at,expires_at FROM browser_sessions WHERE digest=$1 AND expires_at>$2"
+        }
+        Lock::IfFree => {
+            "SELECT token_cipher,access_expires_at,expires_at FROM browser_sessions WHERE digest=$1 AND expires_at>$2 FOR UPDATE SKIP LOCKED"
+        }
+        Lock::Wait => {
+            "SELECT token_cipher,access_expires_at,expires_at FROM browser_sessions WHERE digest=$1 AND expires_at>$2 FOR UPDATE"
+        }
+    })
+    .bind(digest)
+    .bind(now())
+    .fetch_optional(db)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let tokens = match app.unseal(row.get("token_cipher")) {
+        Ok(tokens) if tokens["issuer"] == app.config.accounts_url.as_str() => tokens,
+        _ => return Ok(None),
+    };
+    Ok(Some(Saved {
+        access: field(&tokens, "access")?.into(),
+        refresh: field(&tokens, "refresh")?.into(),
+        access_until: row.get("access_expires_at"),
+        until: row.get("expires_at"),
+    }))
+}
+enum Lock {
+    None,
+    IfFree,
+    Wait,
+}
+/// What is saved of new tokens: sealed, until when the access token lasts, and the sign-in itself.
+fn to_save(app: &App, tokens: &TokenResponse) -> ApiResult<(String, i64, i64)> {
+    let refresh = tokens
+        .refresh_token
+        .as_ref()
+        .ok_or_else(|| internal("Accounts returned an incomplete sign-in."))?;
+    let sealed = app.seal(&json!({
+        "access":tokens.access_token.expose(),
+        "refresh":refresh.expose(),
+        "issuer":app.config.accounts_url,
+    }))?;
+    let access_until = match tokens.access_token_expires_at {
+        Some(at) => at.unix_timestamp(),
+        None => now() + tokens.expires_in as i64,
+    };
+    let until = match tokens.refresh_token_expires_at {
+        Some(at) => at.unix_timestamp(),
+        None => now() + LONGEST_SECONDS,
+    };
+    Ok((sealed, access_until, until))
+}
+/// Saves a new sign-in and gives the browser its cookies.
+async fn begin(app: &App, tokens: &TokenResponse, response: &mut Response) -> ApiResult<()> {
+    let id = random();
+    let (sealed, access_until, until) = to_save(app, tokens)?;
+    sqlx::query("DELETE FROM browser_sessions WHERE expires_at<=$1")
+        .bind(now())
+        .execute(&app.db)
+        .await?;
+    sqlx::query("INSERT INTO browser_sessions(digest,token_cipher,access_expires_at,expires_at) VALUES($1,$2,$3,$4)")
+        .bind(digest(&id))
+        .bind(sealed)
+        .bind(access_until)
+        .bind(until)
+        .execute(&app.db)
+        .await?;
+    let seconds = until - now();
+    set_cookie(app, response, session_name(app), &id, seconds);
+    set_cookie(app, response, HINT, "1", seconds);
+    Ok(())
+}
+async fn end(app: &App, id: &str) -> ApiResult<()> {
+    sqlx::query("DELETE FROM browser_sessions WHERE digest=$1")
+        .bind(digest(id))
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+/// The access token of a session, renewed first when it is about to end. None: sign in again.
+async fn access_token(app: &App, id: &str) -> ApiResult<Option<String>> {
+    let digest = digest(id);
+    let mut renewals = 0;
+    for _ in 0..80 {
+        let Some(saved) = read(app, &app.db, &digest, Lock::None).await? else {
+            return Ok(None);
+        };
+        // Long enough for one request. Just renewed, it is as good as it gets.
+        let needed = if renewals == 0 { 60 } else { 0 };
+        if saved.access_until > now() + needed {
+            return Ok(Some(saved.access));
+        }
+        if renewals == 3 {
+            break;
+        }
+        // On its own, so that a browser that goes away does not stop it halfway.
+        let (app, digest) = (app.clone(), digest.clone());
+        let renewed = tokio::spawn(async move { renew(&app, &digest).await });
+        if renewed.await.map_err(internal)?? {
+            renewals += 1;
+        } else {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    Err(renewal_pending())
+}
+fn renewal_pending() -> ApiError {
+    DomainError::new(
+        503,
+        "session_renewal_pending",
+        "Your sign-in could not be renewed right now.",
+        "Retry in a moment. Your sign-in has been kept.",
+    )
+    .into()
+}
+/// Trades the refresh token for new ones. False while somebody else does. Whoever holds the row is the
+/// only one to use its refresh token, on every server. The key comes from that token, so after a lost
+/// answer the next one repeats this same renewal, and Accounts never sees a used token as a new request.
+async fn renew(app: &App, digest: &[u8]) -> ApiResult<bool> {
+    let mut tx = app.begin_long().await?;
+    let Some(saved) = read(app, &mut **tx, digest, Lock::IfFree).await? else {
+        return Ok(false);
+    };
+    if saved.access_until > now() + 60 {
+        return Ok(true);
+    }
+    let key = format!("browser-refresh:{:x}", Sha256::digest(&saved.refresh));
+    match app.app().refresh_with_key(&saved.refresh, &key).await {
+        Ok(tokens) => {
+            let (sealed, access_until, until) = to_save(app, &tokens)?;
+            sqlx::query("UPDATE browser_sessions SET token_cipher=$2,access_expires_at=$3,expires_at=$4 WHERE digest=$1")
+                .bind(digest)
+                .bind(sealed)
+                .bind(access_until)
+                // A renewal never makes the sign-in itself longer.
+                .bind(until.min(saved.until))
+                .execute(&mut **tx)
+                .await?;
+        }
+        Err(e) if e.is_code("refresh_in_progress") => return Ok(false),
+        Err(e) if is_final(e.code()) => {
+            tracing::info!(code = e.code(), "a browser session has ended");
+            sqlx::query("DELETE FROM browser_sessions WHERE digest=$1")
+                .bind(digest)
+                .execute(&mut **tx)
+                .await?;
+        }
+        Err(e) => {
+            tracing::warn!(code = e.code(), "a browser session could not be renewed");
+            return Err(renewal_pending());
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+/// Whether Accounts said that this sign-in is over. Anything else may pass.
+fn is_final(code: &str) -> bool {
+    matches!(
+        code,
+        "invalid_grant"
+            | "refresh_token_revoked"
+            | "refresh_token_expired"
+            | "refresh_superseded"
+            | "refresh_result_unavailable"
+            | "account_deleted"
+            | "account_not_active"
+            | "organization_app_not_allowed"
+    )
+}
+
+/// An address on our site, and never on another one.
+fn page_address(app: &App, path: &str) -> String {
+    let home = format!("{}/", app.config.public_url);
+    let Ok(site) = reqwest::Url::parse(&home) else {
+        return home;
+    };
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains(|c: char| c == '\\' || c.is_ascii_control())
+    {
+        return home;
+    }
+    match site.join(path) {
+        Ok(target) if target.origin() == site.origin() => target.into(),
+        _ => home,
+    }
+}
+fn to_page(app: &App, path: &str) -> Response {
+    Redirect::to(&page_address(app, path)).into_response()
+}
+fn with_query(address: String, query: &[(&str, &str)]) -> ApiResult<Response> {
+    let url = reqwest::Url::parse_with_params(&address, query).map_err(internal)?;
+    Ok(Redirect::to(url.as_str()).into_response())
+}
+type Fields = BTreeMap<String, String>;
+fn page_callback(app: &App) -> String {
+    format!("{}/auth/callback", app.config.public_url)
+}
+
+async fn start(State(app): State<App>, Query(query): Query<Fields>) -> ApiResult<Response> {
+    let Ok(accounts) = accounts_pages(&app).await else {
+        return Ok(to_page(&app, "/?signin=unavailable"));
+    };
+    let (state, verifier) = (random(), random());
+    let callback = page_callback(&app);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
+    let mut parameters = vec![
+        ("client_id", APP_ID),
+        ("response_type", "code"),
+        ("redirect_uri", &callback),
+        ("state", &state),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    if query.get("switch").is_some_and(|switch| switch == "1") {
+        parameters.push(("prompt", "login"));
+    }
+    let mut response = with_query(format!("{accounts}/authorize"), &parameters)?;
+    let flow = app.seal(&json!({
+        "state":state,
+        "verifier":verifier,
+        "return_to":query.get("return_to"),
+        "until":now()+SIGN_IN_SECONDS,
+    }))?;
+    set_cookie(&app, &mut response, flow_name(&app), &flow, SIGN_IN_SECONDS);
+    Ok(response)
+}
+/// Accounts sends the browser to the site, and the site sends it here.
+async fn callback(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<Fields>,
+) -> ApiResult<Response> {
+    let flow = cookie(&headers, flow_name(&app)).and_then(|flow| app.unseal(&flow).ok());
+    // Only the browser that started this sign-in may finish it.
+    let Some(flow) = flow.filter(|flow| {
+        flow["state"].is_string()
+            && flow["state"].as_str() == query.get("state").map(String::as_str)
+            && flow["until"].as_i64().is_some_and(|until| until > now())
+    }) else {
+        return Ok(to_page(&app, "/?signin=expired"));
+    };
+    let mut response = if query.contains_key("error") {
+        to_page(&app, "/?signin=cancelled")
+    } else if let Some(code) = query.get("code") {
+        let key = format!("browser-code:{:x}", Sha256::digest(code));
+        let verifier = Some(field(&flow, "verifier")?);
+        let accounts = app.app();
+        match accounts
+            .exchange_code_with_key(code, &page_callback(&app), verifier, &key)
+            .await
+        {
+            Ok(tokens) => {
+                let mut response = to_page(&app, flow["return_to"].as_str().unwrap_or("/"));
+                begin(&app, &tokens, &mut response).await?;
+                response
+            }
+            Err(e) if e.status().is_some_and(|status| status < 500) => {
+                tracing::warn!(code = e.code(), "a browser sign-in failed");
+                to_page(&app, "/?signin=failed")
+            }
+            Err(_) => to_page(&app, "/?signin=unavailable"),
+        }
+    } else {
+        to_page(&app, "/?signin=missing")
+    };
+    set_cookie(&app, &mut response, flow_name(&app), "", 0);
+    Ok(response)
+}
+/// Accounts' invitation page sends its proof with a form, to the site or straight here.
+async fn work_invite(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<Fields>,
+) -> ApiResult<Response> {
+    // An unknown Accounts address refuses the request, like a wrong one.
+    let accounts = accounts_pages(&app).await.ok();
+    if !accounts.is_some_and(|accounts| sent_by(&headers, accounts)) {
+        return Err(DomainError::new(
+            403,
+            "invalid_origin",
+            "This invitation must be verified by Silicon Accounts.",
+            "Open the invitation again from its message.",
+        )
+        .into());
+    }
+    let value = |name| form.get(name).map(String::as_str).unwrap_or_default();
+    let (id, proof) = (value("invitation_id"), value("invitation_proof"));
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || proof.is_empty()
+        || proof.len() > 4096
+    {
+        return Err(DomainError::new(
+            400,
+            "invalid_proof",
+            "This invitation proof is invalid.",
+            "Open the invitation again from its message.",
+        )
+        .into());
+    }
+    let mut once = HeaderMap::new();
+    let key = format!("work-invite-{id}").parse().map_err(internal)?;
+    once.insert("idempotency-key", key);
+    let body = json!({"invitation_proof":proof});
+    let answer = (id.to_owned(), "accept".to_owned());
+    let accepted = match api::answer_invite(app.clone(), answer, once, body).await {
+        Ok(accepted) => accepted,
+        Err(e) => {
+            tracing::warn!(code=%e.0.code,"an invitation could not be accepted");
+            return Ok(to_page(&app, &format!("/invites/{id}?accept=failed")));
+        }
+    };
+    let org = field(&accepted, "org_id")?;
+    let home = format!("/?org={org}");
+    match accepted.get("tokens") {
+        Some(tokens) => {
+            let mut response = to_page(&app, &home);
+            let tokens = serde_json::from_value(tokens.clone()).map_err(internal)?;
+            begin(&app, &tokens, &mut response).await?;
+            Ok(response)
+        }
+        None => with_query(
+            format!("{}/v1/session/start", app.config.backend_url),
+            &[("return_to", &home)],
+        ),
+    }
+}
+/// Whether a page of `site` sent this form. Once a form was passed on by a second address, browsers
+/// write `Origin: null`, but still name the page that sent it as the referrer, which no other site can
+/// make up.
+fn sent_by(headers: &HeaderMap, site: &str) -> bool {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    match text(header::ORIGIN) {
+        Some("null") => text(header::REFERER)
+            .and_then(|page| reqwest::Url::parse(page).ok())
+            .is_some_and(|page| page.origin().ascii_serialization() == site),
+        origin => origin == Some(site),
+    }
+}
+async fn sign_out(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
+    if !from_page(&app, &headers) {
+        return Err(foreign());
+    }
+    if let Some(id) = cookie(&headers, session_name(&app)) {
+        let mut tx = app.begin_long().await?;
+        // Waits for a renewal, so that this ends the newest sign-in.
+        if let Some(saved) = read(&app, &mut **tx, &digest(&id), Lock::Wait).await? {
+            app.app().revoke(&saved.refresh).await.map_err(|e| {
+                tracing::warn!(code = e.code(), "a browser session could not be ended");
+                DomainError::new(
+                    503,
+                    "sign_out_pending",
+                    "Sign-out could not be completed.",
+                    "Retry in a moment. Your sign-in has been kept.",
+                )
+            })?;
+        }
+        sqlx::query("DELETE FROM browser_sessions WHERE digest=$1")
+            .bind(digest(&id))
+            .execute(&mut **tx)
+            .await?;
+        tx.commit().await?;
+    }
+    let mut response = Json(json!({"signed_out":true})).into_response();
+    forget(&app, &mut response);
+    Ok(response)
+}
+/// `POST /v1/invites/{id}/{answer}`. Accepting can sign somebody in. A page gets that as its session,
+/// everybody else gets the tokens.
+pub async fn answer_invite(
+    State(app): State<App>,
+    Path(answer): Path<(String, String)>,
+    page: Option<Extension<FromPage>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let mut result = api::answer_invite(app.clone(), answer, headers, body).await?;
+    let tokens = match page {
+        Some(_) => result.as_object_mut().and_then(|r| r.remove("tokens")),
+        None => None,
+    };
+    let mut response = Json(result).into_response();
+    if let Some(tokens) = tokens {
+        let tokens = serde_json::from_value(tokens).map_err(internal)?;
+        begin(&app, &tokens, &mut response).await?;
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests;

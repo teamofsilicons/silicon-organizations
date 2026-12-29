@@ -1,22 +1,24 @@
 # From a change of the backend to production. How it goes live: DEPLOYS.md in teamofsilicons/silicon-infrastructure.
-#   A pull request: lint and all Rust tests, and next to them the shared check, which builds the image and runs all
-#   backend tests against it (deploy/pods/test.sh). No secret is used. Its branch needs no other tests, next/pods too.
-#   A push to main: lint and all Rust tests, then the shared deploy workflow. It builds and tests the image first, and
-#   deploys only when SILICON_DEPLOYS=on.
+#   A pull request into staging: lint and all Rust tests, and next to them the shared check, which builds the image and
+#   runs all backend tests against it (deploy/pods/test.sh). No secret is used.
+#   A push to staging: lint and all Rust tests, and next to them the shared deploy workflow, which builds and tests the
+#   image and stores it. A push to main: that workflow releases the same image, only when SILICON_DEPLOYS=on.
 # The website is checked in tests.yml, by hand.
 name: Backend
 
 on:
   pull_request:
+    branches: [staging]
   push:
-    branches: [main]
+    branches: [main, staging]
 
 permissions: {}
 
 # Pull requests: only the newest commit is checked. main: one release at a time and in order, and of the waiting ones
 # only the newest stays. It contains the others.
 concurrency:
-  group: backend-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  # staging has a queue of its own. In one with main, a push to staging would throw a waiting release away.
+  group: backend-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -55,7 +57,7 @@ jobs:
   rust:
     name: Rust tests and lint
     needs: changed
-    if: needs.changed.outputs.backend == 'true'
+    if: needs.changed.outputs.backend == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     permissions:
@@ -125,12 +127,34 @@ jobs:
             else all(.result == "success") end' <<< "$JOBS"
 
   deploy:
-    needs: rust
-    if: github.event_name == 'push'
+    needs: changed
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       id-token: write
-      statuses: read
+      statuses: write
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
     secrets:
       aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}
+
+  # It waits by itself until the new server is ready, and takes the website back if the server then fails.
+  website:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write # moves the branch `website`, and nothing else
+      deployments: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/release-website.yml@main
+    with:
+      paths: web docs # everything the build reads
+      address: https://organizations.teamofsilicons.com
+
+  # After the backend was watched, so never together with a backend that fails. If this fails, the backend stays.
+  packages:
+    needs: deploy
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read # the files that staging kept
+      contents: write # the release on GitHub, and the tag packages-VERSION
+      id-token: write # the sign-in at crates.io and Silicon Accounts, instead of a stored key
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/publish-packages.yml@main

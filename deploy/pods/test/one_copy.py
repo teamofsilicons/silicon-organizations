@@ -84,7 +84,7 @@ def round_(signal, away):
     near("rule", service="accounts", path=f"{accounts}fresh-[^/]+/accounts$", method="POST", after=8)
     near("rule", service="accounts", path="/policy$", after=6)
     near("rule", service="accounts", path="/close$", after=6)
-    near("rule", service="accounts", path=f"{accounts}events$", after=8, times=2)
+    near("rule", service="accounts", path="/events/ack$", delay=8, times=2)
     near("rule", service="accounts", path=f"{accounts}{steady.id}/mail$", after=2, times=6)
     near("rule", service="ting", path="/v1/tings$", after=2, times=3)
     last, teams, invites, turn = near("delivered")["last"], [], [], 0

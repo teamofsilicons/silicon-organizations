@@ -49,7 +49,9 @@ def ids(rows, name="uuid"):
 
 
 def work_done(org=None):
-    """Everything that would grow if an operation were done twice."""
+    """Everything that would grow if an operation were done twice. What Accounts tells about the operations before
+    arrives a moment later and is in the log too, so this waits for it."""
+    until(lambda: lib.told(db), 20)
     if org:
         return db.rows("SELECT (SELECT count(*) FROM audit_events WHERE org_id=?) events,"
                        "(SELECT count(*) FROM outbox WHERE org_id=?) outbox,"
@@ -71,8 +73,11 @@ def same_key(name, send, change, org=None, equal=True):
     first = good(send(key, 0, False), (200))
     before = work_done(org)
     second = send(key, 1, False)
-    same = second.status == 200 and (not equal or second.json == first.json)
     one, two = first.json, second.json if isinstance(second.json, dict) else {}
+    # The answer shows the organization as it is now. Accounts tells about a changed name or photo too, and that counts up its version.
+    if isinstance(one.get("org"), dict) and isinstance(two.get("org"), dict) and two["org"].get("version", 0) >= one["org"].get("version", 0):
+        two = {**two, "org": {**two["org"], "version": one["org"].get("version")}}
+    same = second.status == 200 and (not equal or two == one)
     differ = {k: (one.get(k, "missing"), two.get(k, "missing")) for k in sorted({*one, *two}) if one.get(k, "missing") != two.get(k, "missing")}
     check(f"{name}: the same key on the other copy gives the same answer", same, f"{second.status}, different: {differ}")
     check(f"{name}: nothing is done twice", work_done(org) == before, f"{before} then {work_done(org)}")
@@ -106,7 +111,7 @@ def act_case(org, who, action, fields, saved_right, bad=(), outsiders=(), others
 def public():
     for copy in range(len(COPIES)):
         check(f"copy {copy + 1} says it is alive and ready",
-              [call("GET", p, copy=copy).status for p in ("/healthz", "/readyz")] == [200, 200])
+              [call("GET", p, copy=copy).status for p in ("/healthz", "/health", "/readyz")] == [200, 200, 200])
     meta = good(call("GET", "/v1/meta"))
     check("meta names the app and both addresses",
           meta["app_id"] == APP and PAGES in str(meta.json) and BACKEND in str(meta.json), meta)

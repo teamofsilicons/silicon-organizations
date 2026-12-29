@@ -1,18 +1,16 @@
 /**
- * Every address this site uses. People open pages on `<app>.teamofsilicons.com`; this site's server calls backends on
- * `backend.<app>.teamofsilicons.com`. `crates/core/src/endpoints.rs` is the list for the server and the CLI.
+ * Every address this site uses. People open pages on `<app>.teamofsilicons.com`; the pages call this app's backend on
+ * `backend.organizations.teamofsilicons.com`. `crates/core/src/endpoints.rs` is the list for the server and the CLI.
  *
  * Each one is read from the environment when it is needed, never while building, so one build works for any company.
  */
 const hosted = {
-  organizations: "https://organizations.teamofsilicons.com",
   organizationsBackend: "https://backend.organizations.teamofsilicons.com",
   accounts: "https://accounts.teamofsilicons.com",
   accountsBackend: "https://backend.accounts.teamofsilicons.com",
 };
 const local: typeof hosted = {
-  organizations: "http://localhost:8661",
-  organizationsBackend: "http://127.0.0.1:8660",
+  organizationsBackend: "http://localhost:8660",
   accounts: "http://localhost:8650",
   accountsBackend: "http://localhost:8650",
 };
@@ -38,9 +36,6 @@ function setting(name: string): string | undefined {
   return value ? origin(name, value) : undefined;
 }
 
-/** This site, as a browser sees it. */
-export const organizationsPages = () =>
-  setting("SILICON_ORGANIZATIONS_URL") ?? defaults().organizations;
 export const organizationsBackend = () =>
   setting("SILICON_ORGANIZATIONS_BACKEND_URL") ??
   defaults().organizationsBackend;
@@ -70,6 +65,16 @@ export async function accountsPages(): Promise<string> {
   }
   return discovered.pages;
 }
+
+/** Sends the browser on to the backend, which does the work. A form post arrives there as the same post. */
+export const toBackend = (path: string, request?: Request) =>
+  new Response(null, {
+    status: 307,
+    headers: {
+      Location: `${organizationsBackend()}${path}${request ? new URL(request.url).search : ""}`,
+      "Cache-Control": "no-store",
+    },
+  });
 
 export const briefcasePages = () =>
   setting("SILICON_BRIEFCASE_URL") ?? "https://briefcase.teamofsilicons.com";

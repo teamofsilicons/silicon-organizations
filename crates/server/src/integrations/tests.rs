@@ -1,9 +1,9 @@
 use super::*;
 use silicon_organizations_client::OrganizationsClient;
 
-struct TestServer {
-    app: App,
-    url: String,
+pub(crate) struct TestServer {
+    pub(crate) app: App,
+    pub(crate) url: String,
     client: OrganizationsClient,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -16,7 +16,7 @@ impl Drop for TestServer {
     }
 }
 
-async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
+pub(crate) async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let accounts_url = format!("http://{}", listener.local_addr()?);
     let accounts_task = tokio::spawn(async move { axum::serve(listener, accounts).await.unwrap() });
@@ -52,11 +52,7 @@ async fn serve(db: PgPool, accounts: Router) -> anyhow::Result<TestServer> {
         turns: Arc::new(tokio::sync::Semaphore::new(turns)),
         stop: Arc::new(tokio::sync::watch::channel(false).0),
     };
-    let router = routes()
-        .merge(api::routes())
-        .merge(live::routes())
-        .merge(logos::routes())
-        .with_state(app.clone());
+    let router = crate::router(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     let api_task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -428,7 +424,6 @@ async fn http_authentication_fails_closed_and_preserves_the_organizations_audien
             redirect_counter.fetch_add(1, Ordering::SeqCst);
             async { StatusCode::OK }
         }))
-        .route("/v1/oauth/introspect", post(|| async { Json(json!({"active":false})) }))
         .route("/v1/internal/organizations/actor", post(|| async {
             (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_wrong_audience","message":"Organizations session required"}})))
         }));
@@ -825,21 +820,20 @@ async fn a_database_from_before_the_pods_keeps_every_row() -> anyhow::Result<()>
     Ok(())
 }
 
-/// Accounts answers for the tokens "live:<uuid>", a work account, and "personal:<uuid>". It calls
-/// every other one inactive.
+/// Accounts answers for the tokens "live:<uuid>", a work account, and "personal:<uuid>". It refuses
+/// every other one.
 fn live_accounts() -> Router {
     Router::new()
-        .route("/v1/oauth/introspect", axum::routing::post(|body: String| async move {
-            let uuid = body.strip_prefix("token=live%3A").or(body.strip_prefix("token=personal%3A"));
-            Json(json!({"active":uuid.is_some(),"token_type":"access_token","client_id":"silicon-organizations","sub":uuid}))
-        }))
         .route("/v1/internal/organizations/actor", axum::routing::post(|Json(body): Json<Value>| async move {
-            let (kind, uuid) = body["access_token"].as_str().unwrap().split_once(':').unwrap();
-            let id = if kind == "personal" { "c:test" } else { "c:test.example" };
-            Json(json!({"uuid":uuid,"id":id,"kind":"carbon","display_name":"Owner"}))
+            let id = match body["access_token"].as_str().unwrap().split_once(':') {
+                Some(("personal", uuid)) => (uuid, "c:test"),
+                Some(("live", uuid)) => (uuid, "c:test.example"),
+                _ => return (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_revoked","message":"The sign-in was revoked."}}))).into_response(),
+            };
+            Json(json!({"uuid":id.0,"id":id.1,"kind":"carbon","display_name":"Owner"})).into_response()
         }))
 }
-async fn insert_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
+pub(crate) async fn insert_org(db: &PgPool, org: &Organization) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO organizations(org_id,state,created_at,updated_at) VALUES($1,$2,$3,$3)",
     )
@@ -1179,56 +1173,6 @@ async fn three_connections_are_enough_for_many_changes_at_once() -> anyhow::Resu
     for done in work {
         done.await??;
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn ten_servers_ask_accounts_for_events_as_often_as_one() -> anyhow::Result<()> {
-    let Ok(database) = std::env::var("ORGANIZATIONS_TEST_DATABASE_URL") else {
-        return Ok(());
-    };
-    let db = PgPool::connect(&database).await?;
-    sqlx::migrate!("../../migrations").run(&db).await?;
-    let id = format!("ev-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    insert_org(
-        &db,
-        &Organization::new(id.clone(), "Events".into(), None, now()),
-    )
-    .await?;
-    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (count, org) = (asked.clone(), id.clone());
-    let accounts = Router::new().fallback(move || {
-        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let event = json!({"event_id":format!("event-{org}"),"org_id":org,"account_uuid":"someone","kind":"account.signed_in","cursor":chrono::Utc::now().timestamp_micros()});
-        async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            Json(json!({"items":[event]}))
-        }
-    });
-    let server = serve(db.clone(), accounts).await?;
-    let round = async || -> anyhow::Result<()> {
-        let servers = (0..10).map(|_| worker::ingest(&server.app));
-        for result in futures_util::future::join_all(servers).await {
-            result.map_err(|e| anyhow::anyhow!("{:?}", e.0))?;
-        }
-        Ok(())
-    };
-    round().await?;
-    round().await?;
-    let times = || asked.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(
-        times(),
-        1,
-        "the second round came before two seconds passed"
-    );
-    tokio::time::sleep(Duration::from_millis(2100)).await;
-    round().await?;
-    assert_eq!(times(), 2);
-    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE org_id=$1")
-        .bind(&id)
-        .fetch_one(&db)
-        .await?;
-    assert_eq!(logged, 1);
     Ok(())
 }
 

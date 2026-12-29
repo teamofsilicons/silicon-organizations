@@ -1,6 +1,7 @@
 "use client";
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { backendUrl } from "./backend";
 import type { Me, OrgDetail } from "./types";
 export class ApiError extends Error {
   constructor(
@@ -12,6 +13,24 @@ export class ApiError extends Error {
     super(message);
   }
 }
+/** Asks the backend with this browser's sign-in. */
+export async function send(path: string, init: RequestInit) {
+  try {
+    return await fetch(backendUrl(`/v1${path}`), {
+      ...init,
+      credentials: "include",
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    throw new ApiError(
+      503,
+      "service_unavailable",
+      "Silicon Organizations is temporarily unavailable.",
+      "Retry in a moment. Your sign-in has been kept.",
+    );
+  }
+}
 export async function api<T>(
   path: string,
   options: {
@@ -21,9 +40,8 @@ export async function api<T>(
     signal?: AbortSignal;
   } = {},
 ): Promise<T> {
-  const response = await fetch(`/api/orgs${path}`, {
+  const response = await send(path, {
     method: options.method ?? "GET",
-    credentials: "same-origin",
     headers: {
       Accept: "application/json",
       ...(options.body ? { "Content-Type": "application/json" } : {}),

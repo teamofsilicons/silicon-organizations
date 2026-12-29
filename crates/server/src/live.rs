@@ -68,7 +68,7 @@ fn ting_error(_: ting_client::Error) -> ApiError {
 const TICKET_LIFETIME: i64 = 30;
 
 /// A page cannot send a bearer with a stream, and its site keeps the sign-in out of the browser.
-/// The site's server asks for this instead: one stream, for this member and organization, once.
+/// The page asks for this instead: one stream, for this member and organization, once.
 async fn ticket(
     State(app): State<App>,
     Path(org): Path<String>,

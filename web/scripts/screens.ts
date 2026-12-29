@@ -123,9 +123,9 @@ async function main() {
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       page.on("pageerror", (e) => findings.push(e.message));
-      await page.route("**/api/orgs/**", async (route) => {
+      await page.route("**/v1/**", async (route) => {
         const path = new URL(route.request().url()).pathname.replace(
-          "/api/orgs",
+          "/v1",
           "",
         );
         let data: unknown;
