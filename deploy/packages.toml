@@ -12,6 +12,7 @@ code = [
     "crates/publishing",
     ":(exclude,glob)crates/*/tests/**",
     ":(exclude,glob)crates/*/*.md",
+    ":(exclude)crates/cli/releases",
 ]
 notes = "crates/cli/releases/{version}.md"
 crates = ["silicon-publishing-policy"] # on crates.io, in this order
