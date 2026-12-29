@@ -49,7 +49,9 @@ def ids(rows, name="uuid"):
 
 
 def work_done(org=None):
-    """Everything that would grow if an operation were done twice."""
+    """Everything that would grow if an operation were done twice. What Accounts tells about the operations before
+    arrives a moment later and is in the log too, so this waits for it."""
+    until(lambda: lib.told(db), 20)
     if org:
         return db.rows("SELECT (SELECT count(*) FROM audit_events WHERE org_id=?) events,"
                        "(SELECT count(*) FROM outbox WHERE org_id=?) outbox,"

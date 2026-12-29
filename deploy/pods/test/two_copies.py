@@ -246,6 +246,7 @@ def killed():
     one it is stands in /tmp/holder."""
     state = kept()
     org, member = state["org"], state["member"]
+    near("rules", clear=True)  # those of before, so that the first one is this
     near("rule", service="accounts", path="/events/ack$", delay=60)
     near("event", uuid=member.uuid, kind="account.photo")
     source = until(lambda: near("rules")["sources"][0], 30)
