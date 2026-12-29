@@ -32,11 +32,11 @@ AWS serves no pages. The site answers no API calls: its pages call the backend, 
 
 ## The site
 
-The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. Vercel builds `main`, and the finished build waits as "Staged" until somebody promotes it: release the server first, then promote.
+The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. Vercel builds the branch `website` and puts it live. The run of a merge to `main` moves that branch once the new copies of the server are ready, and moves it back if the server then fails its 15-minute watch. Nobody pushes to `website` by hand.
 
 It needs no secret and no production setting. Set the `SILICON_*_URL` names from `web/README.md` only for a company's own services.
 
-A merge into `main` starts the backend and the site at the same time, and either can be ready first. When the site needs something new from the backend, release the backend in an earlier merge.
+For a few minutes the old pages meet the new backend, and after going back it can be the other way round. So both must work with the version before.
 
 ## Service configuration
 

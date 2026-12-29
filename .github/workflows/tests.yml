@@ -1,8 +1,12 @@
 name: Tests
 
-# All tests, started by hand before a release.
+# For every pull request into staging and every push to it. main takes only a commit that passed there.
 # Left out: the acceptance and browser scripts, which need a running local Accounts and Ting (docs/development.md).
 on:
+  pull_request:
+    branches: [staging]
+  push:
+    branches: [staging]
   workflow_dispatch:
 
 permissions:
