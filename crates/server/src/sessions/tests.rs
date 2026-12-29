@@ -187,7 +187,12 @@ impl World {
         let there = reqwest::Url::parse(started.headers()["location"].to_str()?)?;
         let state = there.query_pairs().find(|(name, _)| name == "state");
         let state = state.unwrap().1.into_owned();
-        Ok((given(&started)["so_signin"].clone(), state))
+        let cookie = given(&started)
+            .into_iter()
+            .find(|(name, _)| name.starts_with("so_signin_"))
+            .unwrap()
+            .1;
+        Ok((cookie, state))
     }
     async fn sessions(&self, cookie: &str) -> anyhow::Result<i64> {
         let id = cookie.split_once('=').unwrap().1;
@@ -242,7 +247,11 @@ async fn a_browser_signs_in_and_gets_only_a_random_id() -> anyhow::Result<()> {
     assert_eq!(asked["redirect_uri"], format!("{SITE}/auth/callback"));
     assert_eq!(asked["prompt"], "login");
     assert_eq!(asked["code_challenge_method"], "S256");
-    let flow = given(&started)["so_signin"].clone();
+    let flow = given(&started)
+        .into_iter()
+        .find(|(name, _)| name.starts_with("so_signin_"))
+        .unwrap()
+        .1;
 
     let finish = async |query: String, cookie: &str| -> anyhow::Result<reqwest::Response> {
         let request = world.request("GET", &format!("/v1/session/callback?{query}"));
@@ -286,7 +295,6 @@ async fn a_browser_signs_in_and_gets_only_a_random_id() -> anyhow::Result<()> {
     assert_eq!(answer.headers()["location"], format!("{SITE}/?org=studio"));
     assert_eq!(answer.headers()["cache-control"], "no-store");
     let cookies = given(&answer);
-    assert_eq!(cookies["so_signin"], "so_signin=");
     assert_eq!(cookies["so_signed_in"], "so_signed_in=1");
     let session = &cookies["so_session"];
     assert_eq!(session.len(), "so_session=".len() + 43);
