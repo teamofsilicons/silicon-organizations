@@ -19,7 +19,7 @@ async function main() {
   let signedIn = false;
   let account = personal;
   try {
-    await page.route("**/api/orgs/**", async (route) => {
+    await page.route("**/v1/**", async (route) => {
       if (!signedIn) {
         await route.fulfill({ status: 401, json: { error: "not signed in" } });
       } else {

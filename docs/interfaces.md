@@ -1,15 +1,15 @@
 # Build an Interface with Silicon Organizations
 
-Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://backend.organizations.teamofsilicons.com`. [Download the OpenAPI contract](https://backend.organizations.teamofsilicons.com/openapi.json). `organizations.teamofsilicons.com` serves only the site, not the API.
+Request the app ID `silicon-organizations` in your Silicon Interface. Use its access token to run the same organization, people and contact workflows as the management site. The HTTPS API base is `https://backend.organizations.teamofsilicons.com/v1`. [Download the OpenAPI contract](https://backend.organizations.teamofsilicons.com/v1/openapi.json). `organizations.teamofsilicons.com` serves only the site, not the API.
 
 ## Sign in and select an account
 
-Configure the Interface with the Organizations app ID and a registered callback URL. Open `https://accounts.teamofsilicons.com/interface-authorize` with the Interface ID, registered redirect URI, random state and an S256 PKCE challenge. Verified Interfaces can also use their registered backend sign-in flow. Verify the callback state, then exchange the authorization code with its original verifier at `POST https://backend.accounts.teamofsilicons.com/interface-auth/token`. [Interface sign-in documentation](https://developers.teamofsilicons.com/docs/accounts/start/verified-interface-auth).
+Configure the Interface with the Organizations app ID and a registered callback URL. Open `https://accounts.teamofsilicons.com/interface-authorize` with the Interface ID, registered redirect URI, random state and an S256 PKCE challenge. Verified Interfaces can also use their registered backend sign-in flow. Verify the callback state, then exchange the authorization code with its original verifier at `POST https://backend.accounts.teamofsilicons.com/v1/interface-auth/token`. [Interface sign-in documentation](https://developers.teamofsilicons.com/docs/accounts/start/verified-interface-auth).
 
 After Accounts sign-in, read `apps["silicon-organizations"].access_token`. Send it in the `Authorization: Bearer` header. A standalone browser can call the API with CORS and omitted cookies. An Interface backend can make the same requests.
 
 ```js
-const base = "https://backend.organizations.teamofsilicons.com";
+const base = "https://backend.organizations.teamofsilicons.com/v1";
 const token = session.apps["silicon-organizations"].access_token;
 const headers = { Authorization: `Bearer ${token}` };
 const response = await fetch(`${base}/me`, { headers, credentials: "omit" });
@@ -19,7 +19,7 @@ const { account, organizations, invites } = await response.json();
 
 Use `account.uuid` to scope cached data. A personal account creates organizations and receives invitations. Creation returns `work_account` and `switch_account_required`. Have the user select that work account through Accounts before opening its management view. `GET /me` also lists linked work accounts for selection. Possessing a personal token for the same person grants no work-account role. Refresh the Interface session through Accounts and read its replacement app token. Keep app secrets, STKs and refresh credentials out of browser URLs and logs.
 
-Organizations checks live Accounts introspection for an active access token, the Organizations client ID and its subject. Its Accounts bridge verifies the actor and the subject must match. Callers receive 401 for ended access, 403 for missing resource permissions and 503 when verification is unavailable. Clear private UI state on account changes and ended access.
+Organizations asks Accounts about the token on every request. Only a live access token issued for `silicon-organizations`, of an active account, is accepted. Callers receive 401 for ended access, 403 for missing resource permissions and 503 when verification is unavailable. Clear private UI state on account changes and ended access.
 
 ## Open the workspace
 
@@ -45,7 +45,7 @@ To create an organization, POST `{"org_id":"linden","name":"Linden Studio","hand
 ## Invite, find and recognize people
 
 1. Load `GET /people?kind=carbon&personal=true&limit=12` when the invite field opens. As the user types, add `q`. Fuzzy matching covers substrings, misspellings and transposed letters in names and IDs.
-2. Display each person’s `display_name`, `id` and `pfp_url`. Saved contact names and pictures take precedence. A relative photo path, such as `/contacts/photos/{id}`, is private. Fetch it from the origin of the API base with the same bearer and render the returned PNG blob. Use `account_pfp_url` or initials if necessary.
+2. Display each person’s `display_name`, `id` and `pfp_url`. Saved contact names and pictures take precedence. A relative photo path, such as `/v1/contacts/photos/{id}`, is private. Fetch it from the origin of the API base with the same bearer and render the returned PNG blob. Use `account_pfp_url` or initials if necessary.
 3. Resolve a typed ID through `GET /people/resolve?id=c%3Aalex`. It accepts personal and work IDs, account UUIDs, and an exact email uniquely saved in the caller’s connected Contacts. Emails outside that address book can receive invitations without an account preview.
 4. POST the following body to `/orgs/linden/actions` with an `Idempotency-Key`. Use the current ID and UUID from the selection. A changed mapping returns 409. For an email invitation send the address as `target` and omit `target_uuid`.
 
@@ -75,7 +75,7 @@ Read `GET /contacts?q=alex&limit=25&offset=0`. To add a contact or change its na
 
 Open [Shared with me in Briefcase](https://briefcase.teamofsilicons.com/shared) with any combination of `from=ACCOUNT_UUID`, `contacts=saved|unsaved` and `min_trust=1…255`. The Organizations Contacts screen builds these links. Briefcase applies the filters to the active Briefcase account and offers its own contact connection. Select the matching personal or work account there.
 
-A standalone Interface can render files directly. Include the `briefcase` app in sign-in, take its app-specific access token, and call `GET https://backend.briefcase.teamofsilicons.com/api/shared?contacts=saved&min_trust=2` from your backend. Add `from`, filename/path search `q` and the returned `cursor` as needed. Match the Briefcase and Organizations account UUIDs when combining results. Briefcase checks file and live group permissions before returning rows. [Briefcase Interface API](https://docs.briefcase.teamofsilicons.com/interfaces/).
+A standalone Interface can render files directly. Include the `briefcase` app in sign-in, take its app-specific access token, and call `GET https://backend.briefcase.teamofsilicons.com/api/v1/shared?contacts=saved&min_trust=2` from your backend. Add `from`, filename/path search `q` and the returned `cursor` as needed. Match the Briefcase and Organizations account UUIDs when combining results. Briefcase checks file and live group permissions before returning rows. [Briefcase Interface API](https://docs.briefcase.teamofsilicons.com/interfaces/).
 
 ## Management actions
 
@@ -97,11 +97,11 @@ Send JSON with the named `action` and fields below to `POST /orgs/{org}/actions`
 
 ## Paging, events and recovery
 
-People and Contacts use `limit` (1–200, default 50) and `offset` (default 0). Continue with `next_offset` until null. Search and ranking precede pagination. Org/member/team snapshots are returned together. Logs accept `member`, `team`, `kind` prefix, `app`, `from` and `to` (Unix seconds or RFC 3339). Follow `next_cursor` as `after` while `has_more` is true, even through an empty filtered page. The default log limit is 1,000 and the maximum is 10,000.
+People and Contacts use `limit` (1–200, default 50) and `offset` (default 0). Continue with `next_offset` until null. Search and ranking precede pagination. Org/member/team snapshots are returned together. Logs accept `member`, `team`, `kind` prefix, `app`, `from` and `to` (Unix seconds or RFC 3339). They come oldest first: follow `next_cursor` as `after` while `has_more` is true, even through an empty filtered page. With `order=desc` they come newest first, and `next_cursor` goes into `before`. The default log limit is 1,000 and the maximum is 10,000.
 
 Every keyed POST/PATCH takes one stable `Idempotency-Key` of 1–200 characters per logical change. Reuse the same key and body after a timeout. New actions use fresh keys. JSON request bodies are limited to 1 MiB. Domain errors include `error.code`, `message` and `hint`. Malformed transport input can return plain text. Handle invalid input (400/422), permission changes (401/403), missing resources (404) and conflicts (409) before retrying. Back off on 429/503 and honor `Retry-After` when present.
 
-Stream `GET /orgs/{org}/events` with the bearer and `Accept: text/event-stream`. Refetch the authorized view and logs on `ready` and `refresh`. Clear private state on `closed`. On `reconnect`, `unavailable` or network loss, reconnect with bounded backoff. Streams rotate after five minutes, recheck authority regularly and allow 128 live views per API process. The stream supplies change hints. Audit history comes from the logs endpoint. Lifecycle notifications are delivered by Silicon Ting.
+Stream `GET /orgs/{org}/events` with the bearer and `Accept: text/event-stream`. Refetch the authorized view and logs on `ready` and `refresh`. Clear private state on `closed`. On `reconnect`, `unavailable` or network loss, reconnect with bounded backoff. Streams rotate after four to five minutes, recheck authority regularly and allow 128 live views per API process. The stream supplies change hints. Audit history comes from the logs endpoint. Lifecycle notifications are delivered by Silicon Ting.
 
 Direct app sessions also have `/auth/slt`, `/auth/code`, `/auth/refresh` and `/auth/logout`. Interfaces manage their own refresh and sign-out through Accounts. Other installed apps can use a smaller management surface with their own app token. [Direct authentication and live API](api.md) · [App sessions and publishing integrations](app-integrations.md).
 

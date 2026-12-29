@@ -34,7 +34,7 @@ class Stream:
     def __init__(self, org, token):
         self.events = queue.Queue()
         self.connection = http.client.HTTPConnection("localhost", 8660, timeout=45)
-        self.connection.request("GET", f"/orgs/{org}/events", headers={"Authorization": "Bearer " + token})
+        self.connection.request("GET", f"/v1/orgs/{org}/events", headers={"Authorization": "Bearer " + token})
         self.response = self.connection.getresponse()
         assert self.response.status == 200, f"Stream HTTP {self.response.status}"
         self.stopped = False
@@ -85,8 +85,8 @@ class Stream:
 
 def create_org(personal, direct, name):
     org = "qa-live-" + uuid.uuid4().hex[:8]
-    a.ok(a.O, "/orgs", {"org_id":org,"name":name,"handle":"founder"}, personal["access_token"])
-    linked = a.ok(a.A, "/me/linked-accounts", token=direct["access_token"])
+    a.ok(a.O, "/v1/orgs", {"org_id":org,"name":name,"handle":"founder"}, personal["access_token"])
+    linked = a.ok(a.A, "/v1/me/linked-accounts", token=direct["access_token"])
     work = next(x for x in linked["accounts"] if (x.get("org") or {}).get("org_id") == org)
     return org, a.app_login(direct["access_token"], work["uuid"])
 
@@ -101,20 +101,20 @@ def run():
     for handle in ("alpha", "bravo", "member"):
         result = a.action(org, owner, "silicon_create", handle=handle, display_name=handle.title())
         stk = result.get("stk") or result.get("account", {}).get("stk")
-        bot = a.ok(a.A, "/silicons/login", {"id":f"si:{handle}.{org}","stk":stk})
+        bot = a.ok(a.A, "/v1/silicons/login", {"id":f"si:{handle}.{org}","stk":stk})
         tokens = a.app_login(bot["access_token"])
-        account = a.ok(a.O, "/me", token=tokens["access_token"])["account"]
+        account = a.ok(a.O, "/v1/me", token=tokens["access_token"])["account"]
         bots.append({"direct":bot,"tokens":tokens,"account":account})
         if handle != "member":
             a.action(org, owner, "owner_offer", member=account["uuid"])
-            detail = a.ok(a.O, f"/orgs/{org}", token=tokens["access_token"])
+            detail = a.ok(a.O, f"/v1/orgs/{org}", token=tokens["access_token"])
             offer = next(o["id"] for o in detail["owner_offers"] if o["member"] == account["uuid"] and o["status"] == "pending")
             a.action(org, tokens["access_token"], "owner_accept", offer=offer)
     target, _, member = bots
     # Keep fresh local browser/CLI fixtures private, never in receipts or output.
     a.private_state(ROOT/".dev/session-acceptance-state.json", {"org":org,"founder":founder,"personal":personal,"bots":bots,"other_org":other_org,"other":other})
     for token in (personal["access_token"], other["access_token"]):
-        status, _ = a.request(a.O, f"/orgs/{org}/events", token=token)
+        status, _ = a.request(a.O, f"/v1/orgs/{org}/events", token=token)
         check("personal or other-org identity cannot open this receiver", status == 403)
     streams = []
     try:
@@ -147,14 +147,14 @@ def run():
         check("permission changes refresh the member's authorized view")
         # Verify the durable role notification still reaches the work inbox and
         # has no receiver constraint, even while multiple live views exist.
-        slt = a.ok(a.A, "/me/short-lived-tokens", {"app_id":"ting"}, member["direct"]["access_token"])
-        ting = a.ok("http://localhost:8662", "/session", {"slt":slt["slt"]})
+        slt = a.ok(a.A, "/v1/me/short-lived-tokens", {"app_id":"ting"}, member["direct"]["access_token"])
+        ting = a.ok("http://localhost:8662", "/v1/session", {"slt":slt["slt"]})
         found = None
         for _ in range(30):
-            inbox = a.ok("http://localhost:8662", "/inbox?app_id=silicon-organizations", token=ting["session_token"])
+            inbox = a.ok("http://localhost:8662", "/v1/inbox?app_id=silicon-organizations", token=ting["session_token"])
             for item in inbox["items"]:
                 if item["type"] == "silicon-organizations.roleChanged":
-                    found = a.ok("http://localhost:8662", f"/inbox/{item['id']}", token=ting["session_token"])
+                    found = a.ok("http://localhost:8662", f"/v1/inbox/{item['id']}", token=ting["session_token"])
                     break
             if found: break
             time.sleep(1)
@@ -162,7 +162,7 @@ def run():
         # Revoke one app session without logging out or interrupting another.
         fresh = a.app_login(direct["access_token"], first.ready["account_uuid"])
         revocable = Stream(org, fresh["access_token"]); streams.append(revocable)
-        a.ok(a.O, "/auth/logout", {}, fresh["access_token"])
+        a.ok(a.O, "/v1/auth/logout", {}, fresh["access_token"])
         check("revoked app session closes its receiver", revocable.wait("closed", 30) == {})
         a.action(org, owner, "team_create", name="Still Connected")
         first.wait("refresh")

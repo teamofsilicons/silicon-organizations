@@ -19,6 +19,7 @@ import { Select } from "@teamofsilicons/silicon-ui/select";
 import { SiliconImage } from "@teamofsilicons/silicon-ui/provider";
 import { Skeleton } from "@teamofsilicons/silicon-ui/skeleton";
 import { api, message } from "@/lib/api";
+import { backendUrl } from "@/lib/backend";
 import type { Account, OrgSummary, Settings, Team } from "@/lib/types";
 import styles from "./orgs.module.css";
 export { Alert, Badge, Button, ButtonLink, Checkbox, Input, Select, styles };
@@ -151,8 +152,8 @@ export function AccountAvatar({
       size={size}
       name={person.display_name || person.id || "Account"}
       src={
-        photo?.startsWith("/contacts/photos/")
-          ? photo.replace("/", "/api/orgs/")
+        photo?.startsWith("/v1/contacts/photos/")
+          ? backendUrl(photo)
           : photo
       }
       className={person.id?.startsWith("si:") ? styles.silicon : undefined}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+Existing code needs no change.
+
+- All calls to Organizations share one HTTP client, so they reuse open connections. No answer is kept.
+
 ## 0.1.1
 
 Additions only. Existing code needs no change.

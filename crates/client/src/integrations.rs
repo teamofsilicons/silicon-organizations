@@ -16,7 +16,7 @@ impl OrganizationsClient {
         let app_id = silicon_organizations_core::integration_app_id(app_id).map_err(Error::Api)?;
         Ok(AppIntegration {
             client: self,
-            root: format!("/integrations/{app_id}"),
+            root: format!("/v1/integrations/{app_id}"),
         })
     }
 }

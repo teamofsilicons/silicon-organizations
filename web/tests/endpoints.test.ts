@@ -1,6 +1,10 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as endpoints from "../lib/server/endpoints";
+import { GET as oldLogo } from "../app/api/orgs/logos/[id]/route";
+import { GET as callback } from "../app/auth/callback/route";
+import { GET as start } from "../app/auth/start/route";
+import { POST as workInvite } from "../app/auth/work-invite/route";
 
 const environment = { ...process.env };
 const realFetch = globalThis.fetch;
@@ -63,4 +67,23 @@ test("a company with its own Accounts sets only the backend", async () => {
   await assert.rejects(endpoints.accountsPages());
   set({ SILICON_ACCOUNTS_URL: "https://accounts.set.example" });
   assert.equal(await endpoints.accountsPages(), "https://accounts.set.example");
+});
+test("a browser is only ever sent on to the backend, with its question intact", async () => {
+  set({ SILICON_ORGANIZATIONS_BACKEND_URL: "https://backend.orgs.example" });
+  const asked = "?return_to=%2F%3Forg%3Da%26b&state=x+y&next=//evil.example";
+  const request = new Request(`https://orgs.example/auth/start${asked}`);
+  const from = "https://backend.orgs.example/v1";
+  const logo = (id: string) =>
+    oldLogo(request, { params: Promise.resolve({ id }) });
+  for (const [answer, location] of [
+    [start(request), `${from}/session/start${asked}`],
+    [callback(request), `${from}/session/callback${asked}`],
+    // 307, so that the browser sends the same form on.
+    [workInvite(), `${from}/session/work-invite`],
+    [await logo("a-picture"), `${from}/logos/a-picture`],
+    [await logo("../me?a=//evil.example"), `${from}/logos/..%2Fme%3Fa%3D%2F%2Fevil.example`],
+  ] as const) {
+    assert.equal(answer.status, 307);
+    assert.equal(answer.headers.get("location"), location);
+  }
 });

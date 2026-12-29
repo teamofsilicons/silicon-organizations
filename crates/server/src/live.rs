@@ -16,8 +16,8 @@ type Sender = mpsc::Sender<std::result::Result<SseEvent, Infallible>>;
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/orgs/{org}/events", get(events))
-        .route("/orgs/{org}/events/tickets", post(ticket))
+        .route("/v1/orgs/{org}/events", get(events))
+        .route("/v1/orgs/{org}/events/tickets", post(ticket))
 }
 
 /// PostgreSQL delivers this only when the surrounding mutation commits.
@@ -68,7 +68,7 @@ fn ting_error(_: ting_client::Error) -> ApiError {
 const TICKET_LIFETIME: i64 = 30;
 
 /// A page cannot send a bearer with a stream, and its site keeps the sign-in out of the browser.
-/// The site's server asks for this instead: one stream, for this member and organization, once.
+/// The page asks for this instead: one stream, for this member and organization, once.
 async fn ticket(
     State(app): State<App>,
     Path(org): Path<String>,
@@ -95,7 +95,7 @@ async fn ticket(
     .execute(&app.db)
     .await?;
     let url = format!(
-        "{}/orgs/{org}/events?ticket={ticket}",
+        "{}/v1/orgs/{org}/events?ticket={ticket}",
         app.config.backend_url
     );
     Ok((

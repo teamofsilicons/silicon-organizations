@@ -51,15 +51,15 @@ The launcher detects an already healthy service. If a recorded process is alive 
 
 ## Checks
 
-For every pull request that changes the backend, and every push to `main`, GitHub runs the Rust tests, lint and all backend tests against the image (`backend.yml`). `Backend checks` is green only when all of them passed, or when nothing of the backend changed.
+For every pull request into `staging` that changes the backend, GitHub runs the Rust tests, lint and all backend tests against the image (`backend.yml`). `Backend checks` is green only when all of them passed, or when nothing of the backend changed. A push to `staging` runs them again and stores the image. `main` takes only `staging`, and only once `silicon/staging` is green (`main-source.yml`). [What happens then](https://github.com/teamofsilicons/silicon-organizations/blob/main/deploy/README.md).
 
-The website is tested only by hand, before a release: `gh workflow run tests.yml --ref main`. These tests cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them.
+The website is tested only by hand, before a release: `gh workflow run tests.yml --ref staging`. These tests cover the Rust code (with a real PostgreSQL), the website and the Python checks. `Tests passed` is green only when all of them passed. The acceptance and browser scripts below are not part of them.
 
 Run the changed service's Rust tests and both frontend checks. Accounts database tests use `ACCOUNTS_TEST_ADMIN_URL=postgres://postgres@127.0.0.1:5548/postgres`; each creates its own throwaway database. Browser acceptance uses the real local services and the synthetic Carbon/Silicon fixtures, including email/phone/provider proof, selection, invitations and role denials. Production checks and real external provider delivery must be reported separately from this local environment.
 
 `python3 scripts/acceptance-sessions.py` exercises concurrent receivers, scope isolation, hidden votes, reconnect, revocation, member removal, CLI streaming and real account-wide notification delivery against this local stack. It writes only sanitized assertions to `docs/evidence/receiver-sessions.json`; synthetic credentials stay private under `.dev/`.
 
-Then `pnpm -C web test:live` uses that private fixture to test actual browser streams from the API, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
+Then `pnpm -C web test:live` (it needs `psql`) uses that private fixture to test actual browser streams from the API, two-view synchronization, reconnect recovery and cross-view sign-out. It revokes its synthetic founder app session at the end; rerun the API acceptance script before repeating the browser test. Sanitized browser assertions go to `docs/evidence/receiver-sessions-browser.json`.
 
 For a deployment using HTTPS Ting, also verify the secure WebSocket path (it exercises TLS providers that loopback `ws://` cannot cover):
 

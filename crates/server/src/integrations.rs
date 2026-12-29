@@ -3,7 +3,7 @@
 //! authority here. Public Organizations routes retain their own audience.
 use super::*;
 
-const ROOT: &str = "/integrations/{app}";
+const ROOT: &str = "/v1/integrations/{app}";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -306,7 +306,7 @@ async fn action(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Background delivery and long-running resource operations cannot retain a
 /// departed member's old grants. Only these platform services may recheck UUIDs.

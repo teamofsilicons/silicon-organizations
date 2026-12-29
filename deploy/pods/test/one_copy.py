@@ -50,7 +50,7 @@ class Client:
 
 
 def act(org, who, action, **fields):
-    return Client("POST", f"/orgs/{org.id}/actions", who, {"action": action, **fields})
+    return Client("POST", f"/v1/orgs/{org.id}/actions", who, {"action": action, **fields})
 
 
 def before():
@@ -58,7 +58,7 @@ def before():
     org = Org("anchor")
     member = org.join("stays")
     logo = good(upload(org.owner, png(60, 60)))
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}))
     first = good(org.act(org.owner, "team_create", key="kept-key", name="Kept"))
     check("one copy alone works", org.view(member)["org"]["org_id"] == org.id)
     STATE.write_bytes(pickle.dumps({"org": org, "member": member, "logo": logo["id"], "team": first["team"]}))
@@ -84,14 +84,14 @@ def round_(signal, away):
     near("rule", service="accounts", path=f"{accounts}fresh-[^/]+/accounts$", method="POST", after=8)
     near("rule", service="accounts", path="/policy$", after=6)
     near("rule", service="accounts", path="/close$", after=6)
-    near("rule", service="accounts", path=f"{accounts}events$", after=8, times=2)
+    near("rule", service="accounts", path="/events/ack$", delay=8, times=2)
     near("rule", service="accounts", path=f"{accounts}{steady.id}/mail$", after=2, times=6)
-    near("rule", service="ting", path="/tings$", after=2, times=3)
+    near("rule", service="ting", path="/v1/tings$", after=2, times=3)
     last, teams, invites, turn = near("delivered")["last"], [], [], 0
     for _ in range(3):
         near("event", uuid=helper.uuid, kind="account.photo")
     slow = {"a new Silicon": act(new, new.owner, "silicon_create", handle="scout", display_name="Scout"),
-            "a new organization": Client("POST", "/orgs", founder, {"org_id": unique("fresh"), "name": "Fresh", "handle": "fresh"}),
+            "a new organization": Client("POST", "/v1/orgs", founder, {"org_id": unique("fresh"), "name": "Fresh", "handle": "fresh"}),
             "app access": act(access, access.owner, "policy_update", scope="member", member=blocked.uuid, settings={"excluded_apps": ["write"]})}
     roles = []
     begun, signalled = time.time(), None
@@ -155,7 +155,7 @@ def round_(signal, away):
           and db.one("SELECT count(*) FROM organizations WHERE org_id=?", made) == "1")
     check("the app access is the same at Accounts", "write" in state["policies"][blocked.uuid]["excluded_apps"], state["policies"][blocked.uuid])
     check("the removed member is closed at Accounts and refused here", state["accounts"][removed.uuid]["status"] == "deleted"
-          and call("GET", f"/orgs/{access.id}", removed).status in (401, 403, 404))
+          and call("GET", f"/v1/orgs/{access.id}", removed).status in (401, 403, 404))
     check("every waiting message goes out", quiet(db, 90), lib.waiting(db))
     time.sleep(3)
     sent = near("delivered", after=last)["items"]
@@ -182,8 +182,8 @@ def check_kept(kept):
     org = kept["org"]
     replay = org.act(org.owner, "team_create", key="kept-key", copy=0, name="Kept")
     check("what was saved before is still there: people, team, picture, sign-in, old answers",
-          call("GET", "/me", kept["member"]).status == 200 and len(org.view(org.owner)["members"]) == 2 and [t["name"] for t in org.view(org.owner)["teams"]] == ["Kept"]
-          and call("GET", f"/logos/{kept['logo']}").raw.startswith(b"\x89PNG") and replay.status == 200 and replay["team"] == kept["team"], replay)
+          call("GET", "/v1/me", kept["member"]).status == 200 and len(org.view(org.owner)["members"]) == 2 and [t["name"] for t in org.view(org.owner)["teams"]] == ["Kept"]
+          and call("GET", f"/v1/logos/{kept['logo']}").raw.startswith(b"\x89PNG") and replay.status == 200 and replay["team"] == kept["team"], replay)
 
 
 def ended(signal, code, seconds):

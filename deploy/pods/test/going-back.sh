@@ -50,8 +50,8 @@ migrate
 copy 1
 part new
 stop
-# The step from ../README.md: the old version does not know change 7 and would refuse to start.
-sql "DELETE FROM _sqlx_migrations WHERE version = 7" > /dev/null
+# The step from ../README.md: the old version does not know changes 7 and 8 and would refuse to start.
+sql "DELETE FROM _sqlx_migrations WHERE version > 6" > /dev/null
 use_old
 copy 1
 part back

@@ -1,23 +1,23 @@
 import { cookies } from "next/headers";
 import { Landing } from "@/components/landing/landing";
 import { App } from "@/components/orgs/app-loader";
-import { briefcasePages } from "@/lib/server/endpoints";
-import { preload } from "@/lib/server/preload";
-import { SESSION_COOKIE } from "@/lib/server/session";
+import { briefcasePages, organizationsBackend } from "@/lib/server/endpoints";
 
 type Query = Record<string, string | string[] | undefined>;
 const one = (value: string | string[] | undefined) =>
   typeof value === "string" ? value : undefined;
 
-/** The public page for a browser without a session, the app for one with it, both drawn by the server. */
+/**
+ * The public page, or the app for a browser that is signed in. The backend sets this cookie beside the sign-in, which
+ * only it can read. The cookie decides which page to draw and nothing else.
+ */
 export default async function Page({
   searchParams,
 }: {
   searchParams: Promise<Query>;
 }) {
   const query = await searchParams;
-  const signedIn = (await cookies()).has(SESSION_COOKIE);
-  const state = signedIn ? await preload(one(query.org)) : null;
-  if (!state) return <Landing reason={one(query.signin)} />;
-  return <App state={state} briefcase={briefcasePages()} />;
+  if (!(await cookies()).has("so_signed_in"))
+    return <Landing reason={one(query.signin)} />;
+  return <App backend={organizationsBackend()} briefcase={briefcasePages()} />;
 }

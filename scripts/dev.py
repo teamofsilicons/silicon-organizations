@@ -41,7 +41,6 @@ def config():
             "ting_secret": "sa_app_" + secrets.token_urlsafe(32),
             "organizations_session_key": secrets.token_urlsafe(32),
             "ting_encryption_key": secrets.token_hex(32),
-            "web_session_secret": secrets.token_urlsafe(32),
         })
     os.chmod(path, 0o600)
     return json.loads(path.read_text())
@@ -80,7 +79,7 @@ def prepare():
             "owner_email": "orgs-fixture@example.test", "secret": cfg[key], "status": "active",
             "signin_defaults": {"methods": {"email": True, "phone": True, "google": True, "apple": True},
                 "required_fields": [], "optional_fields": ["email"], "allow_signup": True,
-                "redirect_uris": [f"http://localhost:{port}/auth/callback"],
+                "redirect_uris": [f"http://localhost:{port}/auth/callback", f"http://localhost:{port}/v1/session/callback"],
                 "allowed_origins": [f"http://localhost:{port}"]}})
     private_json(DEV / "apps.json", {"version": 1, "apps": apps})
     print("Local databases and private app fixture file are ready.")
@@ -133,7 +132,7 @@ def start_ting():
     source = Path(os.environ.get("SILICON_TING_DIR", DEV / "ting-sessions"))
     binary = source / "target/debug/ting-server"
     if not binary.exists():
-        raise RuntimeError("Build current Accounts-compatible Ting in .dev/ting-acceptance first; see docs/development.md.")
+        raise RuntimeError("Build current Accounts-compatible Ting in .dev/ting-sessions first; see docs/development.md.")
     env = {**os.environ, "TING_BIND": "127.0.0.1:8662", "TING_DATABASE_PATH": str(DEV / "ting.sqlite"),
         "TING_ENCRYPTION_KEY": cfg["ting_encryption_key"], "TING_ACCOUNTS_APP_SECRET": cfg["ting_secret"],
         "TING_ACCOUNTS_URL": "http://localhost:8650", "TING_APPS_URL": "http://localhost:8656",
@@ -156,13 +155,8 @@ def start_api():
 
 
 def start_web():
-    cfg = config()
     env = {**os.environ, "PORT": "8661", "NEXT_TELEMETRY_DISABLED": "1",
-        "SILICON_ACCOUNTS_BACKEND_URL": "http://localhost:8650",
-        "SILICON_ORGANIZATIONS_URL": "http://localhost:8661",
-        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://127.0.0.1:8660",
-        "ORGANIZATIONS_SESSION_KEY": cfg["web_session_secret"],
-        "ORGANIZATIONS_SESSION_DIR": str(DEV / "web-sessions")}
+        "SILICON_ORGANIZATIONS_BACKEND_URL": "http://localhost:8660"}
     launch("organizations-web", ["pnpm", "dev"], env, ROOT / "web", "http://localhost:8661")
 
 
@@ -189,7 +183,7 @@ def main():
     elif args.action == "web":
         start_web()
     else:
-        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/meta"),
+        for name, url in [("Accounts API", "http://localhost:8649/readyz"), ("Accounts site", "http://localhost:8650/v1/meta"),
                           ("Organizations API", "http://localhost:8660/healthz"), ("Organizations site", "http://localhost:8661"),
                           ("Ting", "http://localhost:8662/healthz")]:
             print(f"{name}: {'ready' if endpoint(url) else 'not ready'} ({url})")

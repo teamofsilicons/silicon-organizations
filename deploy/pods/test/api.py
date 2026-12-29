@@ -49,7 +49,9 @@ def ids(rows, name="uuid"):
 
 
 def work_done(org=None):
-    """Everything that would grow if an operation were done twice."""
+    """Everything that would grow if an operation were done twice. What Accounts tells about the operations before
+    arrives a moment later and is in the log too, so this waits for it."""
+    until(lambda: lib.told(db), 20)
     if org:
         return db.rows("SELECT (SELECT count(*) FROM audit_events WHERE org_id=?) events,"
                        "(SELECT count(*) FROM outbox WHERE org_id=?) outbox,"
@@ -71,8 +73,11 @@ def same_key(name, send, change, org=None, equal=True):
     first = good(send(key, 0, False), (200))
     before = work_done(org)
     second = send(key, 1, False)
-    same = second.status == 200 and (not equal or second.json == first.json)
     one, two = first.json, second.json if isinstance(second.json, dict) else {}
+    # The answer shows the organization as it is now. Accounts tells about a changed name or photo too, and that counts up its version.
+    if isinstance(one.get("org"), dict) and isinstance(two.get("org"), dict) and two["org"].get("version", 0) >= one["org"].get("version", 0):
+        two = {**two, "org": {**two["org"], "version": one["org"].get("version")}}
+    same = second.status == 200 and (not equal or two == one)
     differ = {k: (one.get(k, "missing"), two.get(k, "missing")) for k in sorted({*one, *two}) if one.get(k, "missing") != two.get(k, "missing")}
     check(f"{name}: the same key on the other copy gives the same answer", same, f"{second.status}, different: {differ}")
     check(f"{name}: nothing is done twice", work_done(org) == before, f"{before} then {work_done(org)}")
@@ -106,31 +111,31 @@ def act_case(org, who, action, fields, saved_right, bad=(), outsiders=(), others
 def public():
     for copy in range(len(COPIES)):
         check(f"copy {copy + 1} says it is alive and ready",
-              [call("GET", p, copy=copy).status for p in ("/healthz", "/readyz")] == [200, 200])
-    meta = good(call("GET", "/meta"))
+              [call("GET", p, copy=copy).status for p in ("/healthz", "/health", "/readyz")] == [200, 200, 200])
+    meta = good(call("GET", "/v1/meta"))
     check("meta names the app and both addresses",
           meta["app_id"] == APP and PAGES in str(meta.json) and BACKEND in str(meta.json), meta)
-    openapi = good(call("GET", "/openapi.json"))
+    openapi = good(call("GET", "/v1/openapi.json"))
     check("the API description is served", str(openapi["openapi"]).startswith("3.") and len(openapi["paths"]) > 20)
-    apps = good(call("GET", "/apps?q=brief"))
+    apps = good(call("GET", "/v1/apps?q=brief"))
     check("app suggestions come from Apps", "briefcase" in str(apps.json) and "silicon-cells" not in str(apps.json), apps)
-    near("rule", service="apps", path="/apps", status=500)
-    refused("app suggestions: Apps is down", call("GET", "/apps?q="), 503)
+    near("rule", service="apps", path="/v1/apps", status=500)
+    refused("app suggestions: Apps is down", call("GET", "/v1/apps?q="), 503)
     name = unique("free")
-    check("a free organization ID is available", good(call("GET", f"/orgs/availability/{name}")).json == {"available": True})
+    check("a free organization ID is available", good(call("GET", f"/v1/orgs/availability/{name}")).json == {"available": True})
     check("an invalid organization ID is not available",
-          good(call("GET", "/orgs/availability/a%20b")).json == {"available": False})
-    check("an unknown address is not found", call("GET", "/nothing-here").status == 404)
-    check("the developers' outbox is closed", call("GET", "/dev/outbox").status == 404)
-    preflight = call("OPTIONS", "/orgs", headers={
+          good(call("GET", "/v1/orgs/availability/a%20b")).json == {"available": False})
+    check("an unknown address is not found", call("GET", "/v1/nothing-here").status == 404)
+    check("the developers' outbox is closed", call("GET", "/v1/dev/outbox").status == 404)
+    preflight = call("OPTIONS", "/v1/orgs", headers={
         "Origin": "https://somewhere.test", "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Headers": "authorization,idempotency-key,content-type"})
     check("another site may call the API from the browser",
           preflight.status == 200 and preflight.headers.get("Access-Control-Allow-Origin") in ("*", "https://somewhere.test"),
           dict(preflight.headers))
-    broken = call("POST", "/auth/slt", raw=b"{", headers={"Content-Type": "application/json"})
+    broken = call("POST", "/v1/auth/slt", raw=b"{", headers={"Content-Type": "application/json"})
     check("a body that is no JSON is refused", 400 <= broken.status < 500, broken)
-    huge = call("POST", "/auth/slt", raw=b'{"slt":"' + b"x" * (1024 * 1024 + 10) + b'"}',
+    huge = call("POST", "/v1/auth/slt", raw=b'{"slt":"' + b"x" * (1024 * 1024 + 10) + b'"}',
                 headers={"Content-Type": "application/json"})
     check("a body over 1 MiB is refused", huge.status == 413, huge)
 
@@ -139,21 +144,21 @@ def sign_ins():
     account = near("account", kind="carbon", name=unique("robin"))
     slt = near("slt", uuid=account["uuid"])["slt"]
     last = near("received")["last"]
-    first = same_key("auth/slt", lambda key, copy, _: call("POST", "/auth/slt", body={"slt": slt}, key=key, copy=copy), False)
-    exchanged = [c for c in received("accounts", "/oauth/token", last) if not c["replayed"]]
+    first = same_key("auth/slt", lambda key, copy, _: call("POST", "/v1/auth/slt", body={"slt": slt}, key=key, copy=copy), False)
+    exchanged = [c for c in received("accounts", "/v1/oauth/token", last) if not c["replayed"]]
     check("auth/slt: Accounts exchanged it once", len(exchanged) == 1, exchanged)
     for copy in range(len(COPIES)):
-        me = good(call("GET", "/me", first["access_token"], copy=copy))
+        me = good(call("GET", "/v1/me", first["access_token"], copy=copy))
         check(f"auth/slt: the sign-in works on copy {copy + 1}", me["account"]["uuid"] == account["uuid"], me)
-    refused("auth/slt: a used token", call("POST", "/auth/slt", body={"slt": slt}), (400, 401))
-    refused("auth/slt: an unknown token", call("POST", "/auth/slt", body={"slt": "slt_unknown"}), (400, 401))
+    refused("auth/slt: a used token", call("POST", "/v1/auth/slt", body={"slt": slt}), (400, 401))
+    refused("auth/slt: an unknown token", call("POST", "/v1/auth/slt", body={"slt": "slt_unknown"}), (400, 401))
     foreign = near("slt", uuid=account["uuid"], app="briefcase")["slt"]
-    refused("auth/slt: a token for another app", call("POST", "/auth/slt", body={"slt": foreign}), (400, 401))
-    refused("auth/slt: no token", call("POST", "/auth/slt", body={}), INVALID)
-    refused("auth/slt: a wrong type", call("POST", "/auth/slt", body={"slt": 5}), INVALID)
-    refused("auth/slt: no key", call("POST", "/auth/slt", body={"slt": slt}, key=None), 400)
-    refused("auth/slt: a key of 201 characters", call("POST", "/auth/slt", body={"slt": slt}, key="k" * 201), 400)
-    refused("an unknown way to sign in", call("POST", "/auth/magic", body={"slt": slt}), 404)
+    refused("auth/slt: a token for another app", call("POST", "/v1/auth/slt", body={"slt": foreign}), (400, 401))
+    refused("auth/slt: no token", call("POST", "/v1/auth/slt", body={}), INVALID)
+    refused("auth/slt: a wrong type", call("POST", "/v1/auth/slt", body={"slt": 5}), INVALID)
+    refused("auth/slt: no key", call("POST", "/v1/auth/slt", body={"slt": slt}, key=None), 400)
+    refused("auth/slt: a key of 201 characters", call("POST", "/v1/auth/slt", body={"slt": slt}, key="k" * 201), 400)
+    refused("an unknown way to sign in", call("POST", "/v1/auth/magic", body={"slt": slt}), 404)
 
     verifier, back = secrets.token_urlsafe(48), f"{PAGES}/callback"
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -163,33 +168,33 @@ def sign_ins():
                 "redirect_uri": back, "code_verifier": verifier}
     body = code()
     tokens = same_key("auth/code", lambda key, copy, changed: call(
-        "POST", "/auth/code", key=key, copy=copy, body={**body, **({"redirect_uri": f"{back}2"} if changed else {})}), True)
-    check("auth/code: the sign-in works", call("GET", "/me", tokens["access_token"]).status == 200)
+        "POST", "/v1/auth/code", key=key, copy=copy, body={**body, **({"redirect_uri": f"{back}2"} if changed else {})}), True)
+    check("auth/code: the sign-in works", call("GET", "/v1/me", tokens["access_token"]).status == 200)
     for title, wrong in (("another verifier", {"code_verifier": "x" * 48}), ("another address", {"redirect_uri": "https://x.test"}),
                          ("an unknown code", {"code": "code_unknown"})):
-        refused(f"auth/code: {title}", call("POST", "/auth/code", body={**code(), **wrong}), (400, 401))
+        refused(f"auth/code: {title}", call("POST", "/v1/auth/code", body={**code(), **wrong}), (400, 401))
     for missing in ("code", "redirect_uri"):
         wrong = {k: v for k, v in code().items() if k != missing}
-        refused(f"auth/code: no {missing}", call("POST", "/auth/code", body=wrong), INVALID)
+        refused(f"auth/code: no {missing}", call("POST", "/v1/auth/code", body=wrong), INVALID)
 
     old = tokens["refresh_token"]
     fresh = same_key("auth/refresh", lambda key, copy, _: call(
-        "POST", "/auth/refresh", body={"refresh_token": old}, key=key, copy=copy), False)
-    check("auth/refresh: the new sign-in works", call("GET", "/me", fresh["access_token"]).status == 200)
-    refused("auth/refresh: an unknown token", call("POST", "/auth/refresh", body={"refresh_token": "sart_x"}), (400, 401))
-    refused("auth/refresh: no token", call("POST", "/auth/refresh", body={}), INVALID)
-    refused("auth/refresh: a used token with a new key", call("POST", "/auth/refresh", body={"refresh_token": old}), (400, 401))
-    refused("auth/refresh: the reuse ended that sign-in", call("GET", "/me", fresh["access_token"]), 401)
+        "POST", "/v1/auth/refresh", body={"refresh_token": old}, key=key, copy=copy), False)
+    check("auth/refresh: the new sign-in works", call("GET", "/v1/me", fresh["access_token"]).status == 200)
+    refused("auth/refresh: an unknown token", call("POST", "/v1/auth/refresh", body={"refresh_token": "sart_x"}), (400, 401))
+    refused("auth/refresh: no token", call("POST", "/v1/auth/refresh", body={}), INVALID)
+    refused("auth/refresh: a used token with a new key", call("POST", "/v1/auth/refresh", body={"refresh_token": old}), (400, 401))
+    refused("auth/refresh: the reuse ended that sign-in", call("GET", "/v1/me", fresh["access_token"]), 401)
 
-    refused("auth/logout: without sign-in", call("POST", "/auth/logout", body={}), 401)
+    refused("auth/logout: without sign-in", call("POST", "/v1/auth/logout", body={}), 401)
     elsewhere = near("session", uuid=account["uuid"], app="briefcase")["access_token"]
-    call("POST", "/auth/logout", elsewhere, {})
-    check("auth/logout: ends no session of another app", call("GET", "/integrations/briefcase/me", elsewhere).status == 200)
-    refused("auth/logout: no key", call("POST", "/auth/logout", first["access_token"], {}, key=None), 400)
-    good(call("POST", "/auth/logout", first["access_token"], {}, copy=0))
+    call("POST", "/v1/auth/logout", elsewhere, {})
+    check("auth/logout: ends no session of another app", call("GET", "/v1/integrations/briefcase/me", elsewhere).status == 200)
+    refused("auth/logout: no key", call("POST", "/v1/auth/logout", first["access_token"], {}, key=None), 400)
+    good(call("POST", "/v1/auth/logout", first["access_token"], {}, copy=0))
     for copy in range(len(COPIES)):
-        refused(f"auth/logout: copy {copy + 1} refuses that sign-in at once", call("GET", "/me", first["access_token"], copy=copy), 401)
-    replay = call("POST", "/auth/slt", body={"slt": slt}, key="after-logout")
+        refused(f"auth/logout: copy {copy + 1} refuses that sign-in at once", call("GET", "/v1/me", first["access_token"], copy=copy), 401)
+    replay = call("POST", "/v1/auth/slt", body={"slt": slt}, key="after-logout")
     refused("auth/logout: the used short-lived token gives no new sign-in", replay, (400, 401))
 
 
@@ -203,26 +208,26 @@ def who_may_call():
     near("close", uuid=closed.uuid)
     wrong = [("nobody", None), ("a made-up token", "eyJmade-up"), ("a session of another app", app_session(person, "briefcase")),
              ("an expired session", expired.token), ("a closed account", closed.token)]
-    some, o = str(uuid.uuid4()), f"/orgs/{org.id}"
-    calls = [("GET", "/me", None), ("GET", "/orgs", None), ("POST", "/orgs", {"org_id": unique("no"), "name": "No", "handle": "nobody"}),
-             ("GET", "/creations/status?key=some-key", None), ("GET", o, None), ("PATCH", o, {"name": "Stolen"}),
+    some, o = str(uuid.uuid4()), f"/v1/orgs/{org.id}"
+    calls = [("GET", "/v1/me", None), ("GET", "/v1/orgs", None), ("POST", "/v1/orgs", {"org_id": unique("no"), "name": "No", "handle": "nobody"}),
+             ("GET", "/v1/creations/status?key=some-key", None), ("GET", o, None), ("PATCH", o, {"name": "Stolen"}),
              ("POST", f"{o}/actions", {"action": "team_create", "name": "Stolen"}), ("GET", f"{o}/publishing-policy", None),
              ("GET", f"{o}/events", None), ("POST", f"{o}/events/tickets", {}), ("GET", f"{o}/logs", None),
-             ("POST", "/reports", {"message": "No"}), ("GET", "/people", None), ("GET", f"/people/resolve?id={person.uuid}", None),
-             ("GET", "/contacts/connection", None), ("POST", "/contacts/connection", {"enabled": True}),
-             ("GET", "/contacts", None), ("POST", "/contacts", {"id": person.id, "name": "No", "trust": 1}),
-             ("GET", f"/contacts/photos/{some}", None)]
+             ("POST", "/v1/reports", {"message": "No"}), ("GET", "/v1/people", None), ("GET", f"/v1/people/resolve?id={person.uuid}", None),
+             ("GET", "/v1/contacts/connection", None), ("POST", "/v1/contacts/connection", {"enabled": True}),
+             ("GET", "/v1/contacts", None), ("POST", "/v1/contacts", {"id": person.id, "name": "No", "trust": 1}),
+             ("GET", f"/v1/contacts/photos/{some}", None)]
     before = work_done(org.id)
     for method, path, body in calls:
         answers = [(title, call(method, path, token, body)) for title, token in wrong]
         check(f"{method} {path.split('?')[0].replace(org.id, '{org}').replace(some, '{id}')}: only with a sign-in to Organizations",
               all(a.status == 401 and a.code for _, a in answers), [(t, a) for t, a in answers if a.status != 401])
-    answers = [(title, call("POST", "/logos", token, raw=png(4, 4), headers={"Content-Type": "image/png"})) for title, token in wrong]
-    check("POST /logos: only with a sign-in to Organizations", all(a.status == 401 for _, a in answers), answers)
-    refused("POST /auth/logout: a missing sign-in", call("POST", "/auth/logout", None, {}), 401)
+    answers = [(title, call("POST", "/v1/logos", token, raw=png(4, 4), headers={"Content-Type": "image/png"})) for title, token in wrong]
+    check("POST /v1/logos: only with a sign-in to Organizations", all(a.status == 401 for _, a in answers), answers)
+    refused("POST /v1/auth/logout: a missing sign-in", call("POST", "/v1/auth/logout", None, {}), 401)
     check("none of them changed anything", work_done(org.id) == before)
     near("rule", service="accounts", path="introspect|actor", status=503, times=12)
-    refused("Accounts is down: this is no refusal of the person", call("GET", "/me", person), 503, "accounts_unavailable")
+    refused("Accounts is down: this is no refusal of the person", call("GET", "/v1/me", person), 503, "accounts_unavailable")
     near("rules", clear=True)
 
 
@@ -239,40 +244,40 @@ def creating():
                          ("empty name", {"name": " "}), ("name of 101 characters", {"name": "n" * 101}),
                          ("handle with a dot", {"handle": "a.b.c"}), ("a logo without HTTPS", {"logo_url": "http://pictures.test/a.png"}),
                          ("a logo address of 2,100 characters", {"logo_url": "https://pictures.test/" + "a" * 2100})):
-        refused(f"create: {title}", call("POST", "/orgs", founder,
+        refused(f"create: {title}", call("POST", "/v1/orgs", founder,
                                          {k: v for k, v in {**body, **wrong}.items() if v is not ...}), INVALID)
-    refused("create: an unknown logo", call("POST", "/orgs", founder, {**body, "logo_id": str(uuid.uuid4())}), 404)
-    check("create: refused attempts reserve nothing", good(call("GET", f"/orgs/availability/{name}")).json == {"available": True})
+    refused("create: an unknown logo", call("POST", "/v1/orgs", founder, {**body, "logo_id": str(uuid.uuid4())}), 404)
+    check("create: refused attempts reserve nothing", good(call("GET", f"/v1/orgs/availability/{name}")).json == {"available": True})
     key = f"create-{uuid.uuid4()}"
-    check("creation status before: none", good(call("GET", f"/creations/status?key={key}", founder))["status"] == "none")
+    check("creation status before: none", good(call("GET", f"/v1/creations/status?key={key}", founder))["status"] == "none")
     near("rule", service="accounts", path=f"/organizations/{name}/accounts$", status=503, times=4)
-    refused("create: Accounts is down", call("POST", "/orgs", founder, body, key), 503)
-    status = good(call("GET", f"/creations/status?key={key}", founder))
+    refused("create: Accounts is down", call("POST", "/v1/orgs", founder, body, key), 503)
+    status = good(call("GET", f"/v1/creations/status?key={key}", founder))
     check("creation status in between: pending", (status["status"], status["org_id"]) == ("pending", name), status)
-    refused("create: somebody else cannot take the reserved ID", call("POST", "/orgs", stranger, body), 409)
+    refused("create: somebody else cannot take the reserved ID", call("POST", "/v1/orgs", stranger, body), 409)
     near("rules", clear=True)
-    first = good(call("POST", "/orgs", founder, body, key, copy=0))
+    first = good(call("POST", "/v1/orgs", founder, body, key, copy=0))
     check("create: the same key finishes it", first["org"]["org_id"] == name and first["switch_account_required"] is True, first)
     before = work_done(name)
-    again = call("POST", "/orgs", founder, body, key, copy=1)
+    again = call("POST", "/v1/orgs", founder, body, key, copy=1)
     check("create: the same key on the other copy gives the same answer", again.json == first.json, again)
-    refused("create: the same key with other input is refused", call("POST", "/orgs", founder, {**body, "name": "Other"}, key), 409)
+    refused("create: the same key with other input is refused", call("POST", "/v1/orgs", founder, {**body, "name": "Other"}, key), 409)
     check("create: nothing is done twice", work_done(name) == before)
     accounts = [a for a in near("state")["accounts"].values() if a["org_id"] == name]
     check("create: Accounts has exactly one work account of it", len(accounts) == 1, accounts)
-    status = good(call("GET", f"/creations/status?key={key}", founder, copy=1))
+    status = good(call("GET", f"/v1/creations/status?key={key}", founder, copy=1))
     check("creation status after: complete", (status["status"], status["org_id"]) == ("complete", name), status)
-    check("creation status: nobody else sees it", good(call("GET", f"/creations/status?key={key}", stranger)).json == {"status": "none"})
-    refused("creation status: no key", call("GET", "/creations/status", founder), INVALID)
-    check("create: its ID is taken now", good(call("GET", f"/orgs/availability/{name.upper()}")).json == {"available": False})
-    refused("create: an existing ID", call("POST", "/orgs", stranger, body), 409)
+    check("creation status: nobody else sees it", good(call("GET", f"/v1/creations/status?key={key}", stranger)).json == {"status": "none"})
+    refused("creation status: no key", call("GET", "/v1/creations/status", founder), INVALID)
+    check("create: its ID is taken now", good(call("GET", f"/v1/orgs/availability/{name.upper()}")).json == {"available": False})
+    refused("create: an existing ID", call("POST", "/v1/orgs", stranger, body), 409)
     owner = sign_in(first["work_account"]["uuid"])
-    view = good(call("GET", f"/orgs/{name}", owner, copy=1))
+    view = good(call("GET", f"/v1/orgs/{name}", owner, copy=1))
     check("create: the other copy shows it with its owner",
           view["org"]["name"] == "Linden Studio" and [(m["uuid"], m["owner"]) for m in view["members"]] == [(owner.uuid, True)], view)
     check("create: Accounts knows its name", near("state")["projections"][name]["name"] == "Linden Studio")
-    refused("create: from a work account", call("POST", "/orgs", owner, {**body, "org_id": unique("work")}), 403)
-    for path in ("/me", "/orgs"):
+    refused("create: from a work account", call("POST", "/v1/orgs", owner, {**body, "org_id": unique("work")}), 403)
+    for path in ("/v1/me", "/v1/orgs"):
         listed = good(call("GET", path, founder))
         check(f"GET {path}: the personal account sees its organization",
               [(x["org_id"], x["owner"]) for x in listed["organizations"]] == [(name, True)]
@@ -280,16 +285,16 @@ def creating():
         check(f"GET {path}: a stranger does not", name not in str(good(call("GET", path, stranger)).json))
     silicon = near("account", kind="silicon", name=unique("bot"))
     silicon = sign_in(silicon["uuid"])
-    made = good(call("POST", "/orgs", silicon, {**body, "org_id": unique("robots")}))
+    made = good(call("POST", "/v1/orgs", silicon, {**body, "org_id": unique("robots")}))
     check("create: a Silicon can found an organization too", made["work_account"]["kind"] == "silicon", made)
 
     name, key = unique("race"), f"race-{uuid.uuid4()}"
-    answers = at_once(4, lambda i: call("POST", "/orgs", founder, {**body, "org_id": name}, key, copy=i % 2))
+    answers = at_once(4, lambda i: call("POST", "/v1/orgs", founder, {**body, "org_id": name}, key, copy=i % 2))
     check("create: the same key four times at once, on both copies, makes one",
           all(getattr(a, "status", 0) == 200 and a.json == answers[0].json for a in answers)
           and len([a for a in near("state")["accounts"].values() if a["org_id"] == name]) == 1, answers)
     name, people = unique("rush"), [carbon("rush") for _ in range(4)]
-    answers = at_once(4, lambda i: call("POST", "/orgs", people[i], {**body, "org_id": name}, copy=i % 2))
+    answers = at_once(4, lambda i: call("POST", "/v1/orgs", people[i], {**body, "org_id": name}, copy=i % 2))
     check("create: four people want the same ID at once, one gets it",
           sorted(getattr(a, "status", 0) for a in answers) == [200, 409, 409, 409], answers)
 
@@ -297,12 +302,12 @@ def creating():
 def organization():
     org = Org("cedar")
     member, admin, stranger = org.join("noa"), org.join("ada", admin=True), Org("other").owner
-    path = f"/orgs/{org.id}"
+    path = f"/v1/orgs/{org.id}"
     check("GET org: a member sees it", org.view(member)["org"]["org_id"] == org.id)
     refused("GET org: the owner of another organization", call("GET", path, stranger), NOT_YOURS)
     refused("GET org: the founder's personal account", call("GET", path, org.personal), NOT_YOURS)
-    refused("GET org: an unknown one", call("GET", f"/orgs/{unique('none')}", org.owner), 404)
-    refused("GET org: an impossible ID", call("GET", "/orgs/a%20b", org.owner), (400, 404, 422))
+    refused("GET org: an unknown one", call("GET", f"/v1/orgs/{unique('none')}", org.owner), 404)
+    refused("GET org: an impossible ID", call("GET", "/v1/orgs/a%20b", org.owner), (400, 404, 422))
     for title, wrong in (("empty name", {"name": ""}), ("name of 101 characters", {"name": "n" * 101}), ("name is a number", {"name": 7}),
                          ("a logo without HTTPS", {"logo_url": "http://pictures.test/a.png"}),
                          ("one permission switch of five", {"admin_team_permissions": {"enabled": True}})):
@@ -330,7 +335,7 @@ def organization():
     check("GET publishing-policy: an admin reads it", good(call("GET", policy, admin))["publishing_policy"] == {"grants": []})
     refused("GET publishing-policy: a normal member", call("GET", policy, member), 403)
     refused("GET publishing-policy: the owner of another organization", call("GET", policy, stranger), NOT_YOURS)
-    refused("GET publishing-policy: an unknown organization", call("GET", f"/orgs/{unique('none')}/publishing-policy", org.owner), 404)
+    refused("GET publishing-policy: an unknown organization", call("GET", f"/v1/orgs/{unique('none')}/publishing-policy", org.owner), 404)
 
 
 # ---- Actions ----------------------------------------------------------------------------------------
@@ -345,9 +350,9 @@ def teams_and_members():
     member, admin = org.join("mina"), org.join("adam", admin=True)
     outsiders, others = nobody_else(org), [("a normal member", member)]
     unknown = str(uuid.uuid4())
-    refused("actions: no action", call("POST", f"/orgs/{org.id}/actions", org.owner, {}), INVALID)
+    refused("actions: no action", call("POST", f"/v1/orgs/{org.id}/actions", org.owner, {}), INVALID)
     refused("actions: an unknown action", org.act(org.owner, "make_coffee"), (400, 404, 422))
-    refused("actions: an unknown organization", call("POST", f"/orgs/{unique('none')}/actions", org.owner, {"action": "leave"}), 404)
+    refused("actions: an unknown organization", call("POST", f"/v1/orgs/{unique('none')}/actions", org.owner, {"action": "leave"}), 404)
 
     def team(view, name="Design"):
         return next((t for t in view["teams"] if t["name"] == name), None)
@@ -415,7 +420,7 @@ def teams_and_members():
 
     grant = {"grants": [{"subject": {"type": "account", "id": member.uuid}, "resources": ["apps"], "permissions": ["create", "read"]}]}
     act_case(org, admin, "publishing_policy_update", {"publishing_policy": grant},
-             lambda v, a: good(call("GET", f"/orgs/{org.id}/publishing-policy", org.owner))["publishing_policy"]["grants"][0]["subject"]["id"] == member.uuid,
+             lambda v, a: good(call("GET", f"/v1/orgs/{org.id}/publishing-policy", org.owner))["publishing_policy"]["grants"][0]["subject"]["id"] == member.uuid,
              [("no policy", INVALID, {"publishing_policy": ...}),
               ("an unknown permission", INVALID, {"publishing_policy": {"grants": [{**grant["grants"][0], "permissions": ["fly"]}]}}),
               ("nobody named", INVALID, {"publishing_policy": {"grants": [{"permissions": ["read"]}]}}),
@@ -429,7 +434,7 @@ def teams_and_members():
         refused(f"leave: {title}", org.act(who, "leave"), 401 if who is None else NOT_YOURS)
     org.do(leaver, "leave")
     check("leave: gone from the organization", org.member(leaver) is None)
-    refused("leave: no way back", call("GET", f"/orgs/{org.id}", leaver), (401, 403, 404))
+    refused("leave: no way back", call("GET", f"/v1/orgs/{org.id}", leaver), (401, 403, 404))
     check("leave: Accounts closed the work account", near("state")["accounts"][leaver.uuid]["status"] == "deleted")
     refused("leave: the last owner cannot", org.act(org.owner, "leave"), 409)
     act_case(org, admin, "member_remove", {"member": member.uuid},
@@ -469,7 +474,7 @@ def silicons():
     bot = sign_in(scout)
     act_case(org, admin, "silicon_rotate", {"member": scout}, lambda v, a: str(a["stk"]).startswith("stk_") and a["stk"] != made["stk"],
              [("no member", INVALID, {"member": ...}), ("a Carbon", (400, 403, 422), {"member": member.uuid})], outsiders, others)
-    refused("silicon_rotate: the old sign-in ended", call("GET", "/me", bot), 401)
+    refused("silicon_rotate: the old sign-in ended", call("GET", "/v1/me", bot), 401)
     strong = org.silicon("chief", admin=True)
     refused("silicon_rotate: an admin cannot take over another admin", org.act(admin, "silicon_rotate", member=strong.uuid), 403)
     peer = near("account", kind="silicon", name=unique("scout"))
@@ -526,7 +531,7 @@ def invitations():
                      ("a taken handle", 409, {"handle": "alex"}), ("an unknown Carbon", 404, {"target": "c:nobody-here", "target_uuid": ...}),
                      ("an ID that moved to another account", 409, {"target_uuid": unknown}), ("an unknown team", 404, {"teams": [unknown]}),
                      ("teams as text", INVALID, {"teams": "design"})], outsiders, others)
-    uid, path = made["invite"], f"/invites/{made['invite']}"
+    uid, path = made["invite"], f"/v1/invites/{made['invite']}"
     refused("invite: the same person again", org.act(org.owner, "invite", target=guest.id, handle="lia-two"), 409)
     context = good(call("GET", path))
     check("GET invite: public, without eligibility", (context["org_id"], context["handle"], context["status"], context["can_accept"]) == (org.id, "lia", "pending", None), context)
@@ -534,15 +539,15 @@ def invitations():
     check("GET invite: the invited person can accept", good(call("GET", path, guest))["can_accept"] is True)
     check("GET invite: a stranger cannot", good(call("GET", path, nobody_else.stranger))["can_accept"] is False)
     refused("GET invite: with an ended sign-in", call("GET", path, "eyJmade-up"), 401)
-    refused("GET invite: an unknown one", call("GET", f"/invites/{unknown}"), 404)
-    check("GET /me: the invited person sees it", ids(good(call("GET", "/me", guest))["invites"], "id") == [uid])
-    check("GET /me: nobody else does", good(call("GET", "/me", member))["invites"] == [])
+    refused("GET invite: an unknown one", call("GET", f"/v1/invites/{unknown}"), 404)
+    check("GET /v1/me: the invited person sees it", ids(good(call("GET", "/v1/me", guest))["invites"], "id") == [uid])
+    check("GET /v1/me: nobody else does", good(call("GET", "/v1/me", member))["invites"] == [])
     for answer in ("accept", "decline"):
         refused(f"{answer}: without sign-in or proof", call("POST", f"{path}/{answer}", None, {}), 401)
         refused(f"{answer}: somebody else", call("POST", f"{path}/{answer}", carbon("thief"), {}), (401, 403))
         refused(f"{answer}: a made-up proof", call("POST", f"{path}/{answer}", None, {"invitation_proof": "sawp_made-up"}), (401, 403))
         refused(f"{answer}: no key", call("POST", f"{path}/{answer}", guest, {}, key=None), 400)
-        refused(f"{answer}: an unknown invitation", call("POST", f"/invites/{unknown}/{answer}", guest, {}), 404)
+        refused(f"{answer}: an unknown invitation", call("POST", f"/v1/invites/{unknown}/{answer}", guest, {}), 404)
     refused("an unknown answer", call("POST", f"{path}/maybe", guest, {}), 404)
     act_case(org, admin, "invite_resend", {"invite": uid}, lambda v, a: invite(v, uid)["status"] == "pending",
              [("no invitation", INVALID, {"invite": ...}), ("an unknown one", 404, {"invite": unknown})], outsiders, others)
@@ -562,27 +567,27 @@ def invitations():
     mail = until(lambda: next((d for d in near("delivered")["items"] if email in d.get("to", [])), None))
     check("invite: the mail to a new address has the acceptance address", mail and "work-invitations/" in mail["text"], mail)
     proof = near("prove", invite=uid, name="Nico")
-    joined = same_key("accept as a guest", lambda key, copy, _: call("POST", f"/invites/{uid}/accept", None, proof, key, copy), False, org.id)
+    joined = same_key("accept as a guest", lambda key, copy, _: call("POST", f"/v1/invites/{uid}/accept", None, proof, key, copy), False, org.id)
     check("accept as a guest: signed in at once", joined["switch_account_required"] is False
-          and call("GET", f"/orgs/{org.id}", joined["tokens"]["access_token"]).status == 200, joined)
+          and call("GET", f"/v1/orgs/{org.id}", joined["tokens"]["access_token"]).status == 200, joined)
 
     other_guest = carbon("dara", emails=[f"{unique('dara')}@example.test"])
     uid = org.do(org.owner, "invite", target=other_guest.id, handle="dara")["invite"]
-    declined = same_key("decline", lambda key, copy, changed: call("POST", f"/invites/{uid}/decline", other_guest, {"note": "x"} if changed else {}, key, copy), True, org.id)
-    check("decline: saved", declined["declined"] is True and good(call("GET", f"/invites/{uid}"))["status"] == "declined")
-    refused("accept: not after declining", call("POST", f"/invites/{uid}/accept", other_guest, {}), 409)
+    declined = same_key("decline", lambda key, copy, changed: call("POST", f"/v1/invites/{uid}/decline", other_guest, {"note": "x"} if changed else {}, key, copy), True, org.id)
+    check("decline: saved", declined["declined"] is True and good(call("GET", f"/v1/invites/{uid}"))["status"] == "declined")
+    refused("accept: not after declining", call("POST", f"/v1/invites/{uid}/accept", other_guest, {}), 409)
     uid = org.do(org.owner, "invite", target=other_guest.id, handle="dara")["invite"]
     act_case(org, admin, "invite_cancel", {"invite": uid}, lambda v, a: invite(v, uid)["status"] == "cancelled",
              [("no invitation", INVALID, {"invite": ...}), ("an unknown one", 404, {"invite": unknown})], outsiders, others)
-    refused("accept: not after cancelling", call("POST", f"/invites/{uid}/accept", other_guest, {}), 409)
+    refused("accept: not after cancelling", call("POST", f"/v1/invites/{uid}/accept", other_guest, {}), 409)
     uid = org.do(org.owner, "invite", target=other_guest.id, handle="dara")["invite"]
     db.rows("UPDATE organizations SET state=jsonb_set(state,ARRAY['invites',?,'expires_at'],to_jsonb(?::bigint)) WHERE org_id=?", uid, int(time.time()) - 5, org.id)
     db.rows("UPDATE invitations SET expires_at=? WHERE id=?", int(time.time()) - 5, uid)
-    check("an old invitation is expired", good(call("GET", f"/invites/{uid}", other_guest))["status"] == "expired")
-    refused("accept: not after it expired", call("POST", f"/invites/{uid}/accept", other_guest, {}), 409)
+    check("an old invitation is expired", good(call("GET", f"/v1/invites/{uid}", other_guest))["status"] == "expired")
+    refused("accept: not after it expired", call("POST", f"/v1/invites/{uid}/accept", other_guest, {}), 409)
     race = carbon("race", emails=[f"{unique('race')}@example.test"])
     uid = org.do(org.owner, "invite", target=race.id, handle="racer")["invite"]
-    answers = at_once(4, lambda i: call("POST", f"/invites/{uid}/accept", race, {}, copy=i % 2))
+    answers = at_once(4, lambda i: call("POST", f"/v1/invites/{uid}/accept", race, {}, copy=i % 2))
     check("accept: four times at once with four keys, one work account",
           sorted(getattr(a, "status", 0) for a in answers) == [200, 409, 409, 409]
           and len([a for a in near("state")["accounts"].values() if a["id"] == f"c:racer.{org.id}"]) == 1, answers)
@@ -656,7 +661,7 @@ def votes():
     second = org.new_owner("dora")
     now = org.do(org.owner, "vote_start", member=second.uuid, also_remove=True)
     check("with two owners the vote ends at once and removes the member", now["immediate"] is True and org.member(second) is None)
-    refused("and the removed one is refused", call("GET", f"/orgs/{org.id}", second), (401, 403, 404))
+    refused("and the removed one is refused", call("GET", f"/v1/orgs/{org.id}", second), (401, 403, 404))
 
     org, (a, b, c, target) = four_owners("hazel")
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=False)["vote"]
@@ -676,7 +681,7 @@ def logs():
     org.do(org.owner, "team_member_add", team=team, member=lead.uuid)
     org.do(org.owner, "team_admin_set", team=team, member=lead.uuid, admin=True)
     org.do(org.owner, "member_update", member=member.uuid, settings={"extra_apps": ["write"]})
-    path = f"/orgs/{org.id}/logs"
+    path = f"/v1/orgs/{org.id}/logs"
     check("GET logs: all that Accounts told has arrived", lib.settled(db))
     refused("GET logs: a normal member", call("GET", path, member), 403)
     refused("GET logs: the owner of another organization", call("GET", path, nobody_else.stranger), NOT_YOURS)
@@ -720,7 +725,7 @@ def logs():
 # ---- Logos ----------------------------------------------------------------------------------------------
 
 def upload(who, data, kind="image/png", key=lib.NEW_KEY, copy=None):
-    return call("POST", "/logos", who, raw=data, key=key, copy=copy, headers={"Content-Type": kind})
+    return call("POST", "/v1/logos", who, raw=data, key=key, copy=copy, headers={"Content-Type": kind})
 
 
 def logos():
@@ -728,16 +733,16 @@ def logos():
     member, admin = org.join("mel"), org.join("ana", admin=True)
     first = same_key("upload", lambda key, copy, changed: upload(org.owner, png(900, 600, (9, 9, 9) if changed else (40, 120, 200)), key=key, copy=copy), True)
     check("upload: scaled to at most 512, with an expiry", (first["width"], first["height"]) == (512, 341) and first["expires_at"], first)
-    check("upload: shown at this backend", first["logo_url"] == f"{BACKEND}/logos/{first['id']}", first)
-    shown = good(call("GET", f"/logos/{first['id']}", copy=1))
+    check("upload: shown at this backend", first["logo_url"] == f"{BACKEND}/v1/logos/{first['id']}", first)
+    shown = good(call("GET", f"/v1/logos/{first['id']}", copy=1))
     check("GET logo: a PNG, for everybody, from the other copy", shown.raw.startswith(b"\x89PNG") and shown.headers["Content-Type"] == "image/png"
           and struct.unpack(">II", shown.raw[16:24]) == (512, 341), dict(shown.headers))
     check("GET logo: the browser may not guess another type", shown.headers.get("X-Content-Type-Options") == "nosniff")
-    refused("GET logo: an unknown one", call("GET", f"/logos/{uuid.uuid4()}"), 404)
-    refused("GET logo: an impossible ID", call("GET", "/logos/nothing"), (400, 404, 422))
+    refused("GET logo: an unknown one", call("GET", f"/v1/logos/{uuid.uuid4()}"), 404)
+    refused("GET logo: an impossible ID", call("GET", "/v1/logos/nothing"), (400, 404, 422))
     for kind, data in (("image/jpeg", JPEG), ("image/webp", WEBP)):
         taken = upload(org.owner, data, kind)
-        check(f"upload: {kind} becomes a PNG", taken.status == 200 and good(call("GET", f"/logos/{taken['id']}")).raw.startswith(b"\x89PNG"), taken)
+        check(f"upload: {kind} becomes a PNG", taken.status == 200 and good(call("GET", f"/v1/logos/{taken['id']}")).raw.startswith(b"\x89PNG"), taken)
     refused("upload: a GIF", upload(org.owner, GIF, "image/gif"), 415)
     refused("upload: text", upload(org.owner, b"hello", "text/plain"), 415)
     refused("upload: SVG", upload(org.owner, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml"), 415)
@@ -751,18 +756,18 @@ def logos():
     refused("upload: a normal member of an organization", upload(member, png(8, 8)), 403)
     refused("upload: no key", upload(org.owner, png(8, 8), key=None), 400)
 
-    path = f"/orgs/{org.id}"
+    path = f"/v1/orgs/{org.id}"
     refused("attach: both a logo and an address", call("PATCH", path, org.owner, {"logo_id": first["id"], "logo_url": "https://x.test/a.png"}), INVALID)
     refused("attach: an unknown logo", call("PATCH", path, org.owner, {"logo_id": str(uuid.uuid4())}), 404)
     refused("attach: the logo ID is a number", call("PATCH", path, org.owner, {"logo_id": 7}), INVALID)
     refused("attach: somebody else's upload", call("PATCH", path, admin, {"logo_id": first["id"]}), 403)
-    refused("attach: another organization", call("PATCH", f"/orgs/{nobody_else.stranger.account['org_id']}", nobody_else.stranger, {"logo_id": first["id"]}), 403)
+    refused("attach: another organization", call("PATCH", f"/v1/orgs/{nobody_else.stranger.account['org_id']}", nobody_else.stranger, {"logo_id": first["id"]}), 403)
     good(call("PATCH", path, org.owner, {"logo_id": first["id"]}))
     check("attach: the organization shows it", org.view(member, copy=1)["org"]["logo_url"] == first["logo_url"])
     check("attach: Accounts has an address of this backend", near("state")["projections"][org.id]["logo_url"] == first["logo_url"], near("state")["projections"][org.id])
     second = good(upload(admin, png(20, 20)))
     good(call("PATCH", path, admin, {"logo_id": second["id"]}))
-    check("attach: a new one replaces it", org.view(member)["org"]["logo_url"] == second["logo_url"] and call("GET", f"/logos/{second['id']}").status == 200)
+    check("attach: a new one replaces it", org.view(member)["org"]["logo_url"] == second["logo_url"] and call("GET", f"/v1/logos/{second['id']}").status == 200)
     old = good(upload(admin, png(21, 21)))
     db.rows("UPDATE organization_logos SET created_at=? WHERE id=?", int(time.time()) - 86401, old["id"])
     refused("attach: a draft older than 24 hours", call("PATCH", path, admin, {"logo_id": old["id"]}), NOT_YOURS)
@@ -790,8 +795,8 @@ def saved_links():
     org = Org("yarrow")
     member = org.join("pia")
     logo = good(upload(org.owner, png(40, 40)))
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}))
-    old, new = f"{PAGES}/api/orgs/logos/{logo['id']}", f"{BACKEND}/logos/{logo['id']}"
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}))
+    old, new = f"{PAGES}/api/orgs/logos/{logo['id']}", f"{BACKEND}/v1/logos/{logo['id']}"
     photo = str(uuid.uuid4())
     old_photo = f"https://accounts.test/v1/photos/{photo}"
     db.rows("UPDATE organizations SET state=jsonb_set(jsonb_set(state,'{logo_url}',to_jsonb(?::text)),ARRAY['members',?,'pfp_url'],to_jsonb(?::text)) WHERE org_id=?",
@@ -802,28 +807,28 @@ def saved_links():
         return state["logo_url"], state["members"][member.uuid]["pfp_url"]
     check("the table holds the old addresses", in_table() == (old, old_photo), in_table())
     token = app_session(org.owner, "briefcase")
-    answers = {"GET org": org.view(org.owner)["org"], "GET orgs": good(call("GET", "/orgs", org.owner))["organizations"][0],
-               "for other apps, me": good(call("GET", "/integrations/briefcase/me", token))["organizations"][0],
-               "for other apps, org": good(call("GET", f"/integrations/briefcase/orgs/{org.id}", token))["org"],
-               "for other apps, publishing": good(call("GET", "/integrations/briefcase/publishing", token))["organizations"][0]}
+    answers = {"GET org": org.view(org.owner)["org"], "GET orgs": good(call("GET", "/v1/orgs", org.owner))["organizations"][0],
+               "for other apps, me": good(call("GET", "/v1/integrations/briefcase/me", token))["organizations"][0],
+               "for other apps, org": good(call("GET", f"/v1/integrations/briefcase/orgs/{org.id}", token))["org"],
+               "for other apps, publishing": good(call("GET", "/v1/integrations/briefcase/publishing", token))["organizations"][0]}
     for title, answer in answers.items():
         check(f"logo: {title} shows the address of today", answer["logo_url"] == new, answer)
     invite = org.do(org.owner, "invite", target=carbon("eve").id, handle="eve")["invite"]
-    check("logo: the invitation shows the address of today", good(call("GET", f"/invites/{invite}"))["logo_url"] == new)
+    check("logo: the invitation shows the address of today", good(call("GET", f"/v1/invites/{invite}"))["logo_url"] == new)
     shown = org.member(member)["pfp_url"]
-    check("photo: the organization shows the address of today", shown.endswith(f"/photos/{photo}") and not shown.startswith("https://accounts.test/"), shown)
-    listed = good(call("GET", f"/people?org={org.id}&scope=members", org.owner))
+    check("photo: the organization shows the address of today", shown.endswith(f"/v1/photos/{photo}") and not shown.startswith("https://accounts.test/"), shown)
+    listed = good(call("GET", f"/v1/people?org={org.id}&scope=members", org.owner))
     check("photo: no answer shows the old address", old_photo not in str(listed.json) + str(org.view(org.owner)), listed)
     check("after new saves the table still holds the old addresses", in_table() == (old, old_photo), in_table())
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": "Yarrow Again"}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": "Yarrow Again"}))
     org.do(org.owner, "admin_set", member=member.uuid, admin=True)
     check("also after a new name and a new role", in_table() == (old, old_photo), in_table())
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_url": new}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_url": new}))
     check("also when the shown address is sent back", in_table()[0] == old and org.view(org.owner)["org"]["logo_url"] == new, in_table())
-    check("the picture is still there", good(call("GET", f"/logos/{logo['id']}")).raw.startswith(b"\x89PNG"))
+    check("the picture is still there", good(call("GET", f"/v1/logos/{logo['id']}")).raw.startswith(b"\x89PNG"))
     check("Accounts has the address of today", near("state")["projections"][org.id]["logo_url"] == new, near("state")["projections"][org.id])
     replaced = good(upload(org.owner, png(41, 41)))
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_id": replaced["id"]}))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": replaced["id"]}))
     check("a new logo is saved in the old form too, for older copies", in_table()[0] == f"{PAGES}/api/orgs/logos/{replaced['id']}", in_table())
     near("change", uuid=member.uuid, fields={"pfp_url": "https://pictures.test/new.png"})
     near("event", uuid=member.uuid, kind="account.photo")
@@ -838,96 +843,96 @@ def people():
     team = org.team("ops")
     org.do(org.owner, "team_member_add", team=team, member=lead.uuid)
     asking = org.owner
-    rows = good(call("GET", f"/people?org={org.id}&scope=members", asking))
+    rows = good(call("GET", f"/v1/people?org={org.id}&scope=members", asking))
     check("people: the members of an organization", sorted(ids(rows["items"])) == sorted([asking.uuid, member.uuid, lead.uuid])
           and rows["total"] == 3 and rows["contacts_status"] == "disconnected", rows)
-    without = good(call("GET", f"/people?org={org.id}&scope=members&exclude_team={team}", asking))
+    without = good(call("GET", f"/v1/people?org={org.id}&scope=members&exclude_team={team}", asking))
     check("people: without one team", lead.uuid not in ids(without["items"]) and member.uuid in ids(without["items"]))
-    without = good(call("GET", f"/people?org={org.id}&scope=members&exclude_owners=true", asking))
+    without = good(call("GET", f"/v1/people?org={org.id}&scope=members&exclude_owners=true", asking))
     check("people: without owners", asking.uuid not in ids(without["items"]))
-    page = good(call("GET", f"/people?org={org.id}&scope=members&limit=2", asking))
-    rest = good(call("GET", f"/people?org={org.id}&scope=members&limit=2&offset={page['next_offset']}", asking))
+    page = good(call("GET", f"/v1/people?org={org.id}&scope=members&limit=2", asking))
+    rest = good(call("GET", f"/v1/people?org={org.id}&scope=members&limit=2&offset={page['next_offset']}", asking))
     check("people: page by page", len(page["items"]) == 2 and rest["next_offset"] is None and sorted(ids(page["items"] + rest["items"])) == sorted(ids(rows["items"])))
     invited = carbon("zephyr", display_name="Zephyr Quill", emails=[f"{unique('z')}@example.test"])
     invite = org.do(asking, "invite", target=invited.id, handle="zephyr")["invite"]
     org.do(asking, "invite_resend", invite=invite)
-    found = good(call("GET", "/people?q=zehpyr&kind=carbon&personal=true", asking))
+    found = good(call("GET", "/v1/people?q=zehpyr&kind=carbon&personal=true", asking))
     check("people: found with two letters swapped, invited twice", [(p["uuid"], p["sent"]) for p in found["items"]] == [(invited.uuid, 2)], found)
-    check("people: the invited one sees what it received", [(p["uuid"], p["received"]) for p in good(call("GET", "/people", invited))["items"]] == [(asking.uuid, 2)])
-    check("people: others do not see these counts", all(p["sent"] == p["received"] == 0 for p in good(call("GET", f"/people?org={org.id}", member))["items"]))
-    check("people: only Silicons", good(call("GET", f"/people?org={org.id}&scope=members&kind=silicon", asking))["items"] == [])
+    check("people: the invited one sees what it received", [(p["uuid"], p["received"]) for p in good(call("GET", "/v1/people", invited))["items"]] == [(asking.uuid, 2)])
+    check("people: others do not see these counts", all(p["sent"] == p["received"] == 0 for p in good(call("GET", f"/v1/people?org={org.id}", member))["items"]))
+    check("people: only Silicons", good(call("GET", f"/v1/people?org={org.id}&scope=members&kind=silicon", asking))["items"] == [])
     for title, query in (("limit 0", "limit=0"), ("limit 201", "limit=201"), ("an unknown kind", "kind=robot"), ("limit as text", "limit=many"),
                          ("members without an organization", "scope=members"), ("a query of 321 characters", "q=" + "a" * 321)):
-        check(f"people: {title} is refused", call("GET", f"/people?{query}", asking).status in INVALID, query)
-    refused("people: of another organization", call("GET", f"/people?org={nobody_else.stranger.account['org_id']}&scope=members", asking), NOT_YOURS)
+        check(f"people: {title} is refused", call("GET", f"/v1/people?{query}", asking).status in INVALID, query)
+    refused("people: of another organization", call("GET", f"/v1/people?org={nobody_else.stranger.account['org_id']}&scope=members", asking), NOT_YOURS)
     for title, identity in (("ID", member.id), ("UUID", member.uuid), ("personal ID", invited.id)):
-        check(f"resolve: by {title}", good(call("GET", f"/people/resolve?id={identity}", asking))["uuid"] in (member.uuid, invited.uuid))
-    refused("resolve: nobody", call("GET", "/people/resolve?id=c:nobody-here", asking), 404)
-    refused("resolve: no ID", call("GET", "/people/resolve?id=a%20b", asking), INVALID)
-    check("resolve: nothing asked", call("GET", "/people/resolve", asking).status in INVALID)
-    refused("resolve: an email that is in no contact", call("GET", "/people/resolve?id=nobody@example.test", asking), 404)
-    refused("resolve: without contacts an email of somebody is not told", call("GET", f"/people/resolve?id={invited.account['emails'][0]}", asking), 404)
+        check(f"resolve: by {title}", good(call("GET", f"/v1/people/resolve?id={identity}", asking))["uuid"] in (member.uuid, invited.uuid))
+    refused("resolve: nobody", call("GET", "/v1/people/resolve?id=c:nobody-here", asking), 404)
+    refused("resolve: no ID", call("GET", "/v1/people/resolve?id=a%20b", asking), INVALID)
+    check("resolve: nothing asked", call("GET", "/v1/people/resolve", asking).status in INVALID)
+    refused("resolve: an email that is in no contact", call("GET", "/v1/people/resolve?id=nobody@example.test", asking), 404)
+    refused("resolve: without contacts an email of somebody is not told", call("GET", f"/v1/people/resolve?id={invited.account['emails'][0]}", asking), 404)
 
 
 def contacts():
     me, friend, bot = carbon("wren"), carbon("fern"), near("account", kind="silicon", name=unique("helper"))
-    check("contacts: not connected at first", good(call("GET", "/contacts/connection", me)).json == {"connected": False})
-    check("contacts: an empty list then", (lambda a: (a["connected"], a["items"], a["total"]) == (False, [], 0))(good(call("GET", "/contacts", me))))
+    check("contacts: not connected at first", good(call("GET", "/v1/contacts/connection", me)).json == {"connected": False})
+    check("contacts: an empty list then", (lambda a: (a["connected"], a["items"], a["total"]) == (False, [], 0))(good(call("GET", "/v1/contacts", me))))
     body = {"id": friend.id, "name": "Fern from Design", "trust": 2}
-    refused("contacts: saving without a connection", call("POST", "/contacts", me, body), 403, "contacts_not_connected")
-    refused("contacts: a photo without a connection", call("GET", f"/contacts/photos/{uuid.uuid4()}", me), 403, "contacts_not_connected")
-    refused("contacts/connection: no value", call("POST", "/contacts/connection", me, {}), INVALID)
-    refused("contacts/connection: a wrong type", call("POST", "/contacts/connection", me, {"enabled": "yes"}), INVALID)
-    refused("contacts/connection: no key", call("POST", "/contacts/connection", me, {"enabled": True}, key=None), 400)
-    same_key("contacts/connection", lambda key, copy, changed: call("POST", "/contacts/connection", me, {"enabled": not changed}, key, copy), True)
-    check("contacts/connection: saved", good(call("GET", "/contacts/connection", me, copy=1)).json == {"connected": True})
-    check("contacts/connection: only for this account", good(call("GET", "/contacts/connection", friend)).json == {"connected": False})
+    refused("contacts: saving without a connection", call("POST", "/v1/contacts", me, body), 403, "contacts_not_connected")
+    refused("contacts: a photo without a connection", call("GET", f"/v1/contacts/photos/{uuid.uuid4()}", me), 403, "contacts_not_connected")
+    refused("contacts/connection: no value", call("POST", "/v1/contacts/connection", me, {}), INVALID)
+    refused("contacts/connection: a wrong type", call("POST", "/v1/contacts/connection", me, {"enabled": "yes"}), INVALID)
+    refused("contacts/connection: no key", call("POST", "/v1/contacts/connection", me, {"enabled": True}, key=None), 400)
+    same_key("contacts/connection", lambda key, copy, changed: call("POST", "/v1/contacts/connection", me, {"enabled": not changed}, key, copy), True)
+    check("contacts/connection: saved", good(call("GET", "/v1/contacts/connection", me, copy=1)).json == {"connected": True})
+    check("contacts/connection: only for this account", good(call("GET", "/v1/contacts/connection", friend)).json == {"connected": False})
     for title, wrong in (("no ID", {"id": ...}), ("no name", {"name": ...}), ("an empty name", {"name": " "}), ("a name of 201 characters", {"name": "n" * 201}),
                          ("no trust", {"trust": ...}), ("trust 0", {"trust": 0}), ("trust 256", {"trust": 256}), ("trust as text", {"trust": "2"}),
                          ("an impossible ID", {"id": "not an id"})):
-        refused(f"contacts: {title}", call("POST", "/contacts", me, {k: v for k, v in {**body, **wrong}.items() if v is not ...}), INVALID)
-    refused("contacts: an unknown account", call("POST", "/contacts", me, {**body, "id": "c:nobody-here"}), 404)
-    refused("contacts: oneself", call("POST", "/contacts", me, {**body, "id": me.id}), (400, 403, 409, 422))
-    first = same_key("contacts", lambda key, copy, changed: call("POST", "/contacts", me, {**body, "trust": 3 if changed else 2}, key, copy), True)
+        refused(f"contacts: {title}", call("POST", "/v1/contacts", me, {k: v for k, v in {**body, **wrong}.items() if v is not ...}), INVALID)
+    refused("contacts: an unknown account", call("POST", "/v1/contacts", me, {**body, "id": "c:nobody-here"}), 404)
+    refused("contacts: oneself", call("POST", "/v1/contacts", me, {**body, "id": me.id}), (400, 403, 409, 422))
+    first = same_key("contacts", lambda key, copy, changed: call("POST", "/v1/contacts", me, {**body, "trust": 3 if changed else 2}, key, copy), True)
     check("contacts: the saved person", (first["uuid"], first["display_name"], first["trust"]) == (friend.uuid, "Fern from Design", 2), first)
-    listed = good(call("GET", "/contacts?q=fern&limit=5", me, copy=1))
+    listed = good(call("GET", "/v1/contacts?q=fern&limit=5", me, copy=1))
     check("contacts: read again through the other copy", [(p["uuid"], p["trust"]) for p in listed["items"]] == [(friend.uuid, 2)] and listed["connected"], listed)
-    check("contacts: nobody else sees it", good(call("GET", "/people", friend))["items"] == [])
+    check("contacts: nobody else sees it", good(call("GET", "/v1/people", friend))["items"] == [])
     picture = png(12, 12)
     photo = near("photo", owner=me.uuid, png=base64.b64encode(picture).decode())["id"]
     near("contact", owner=me.uuid, peer=bot["uuid"], name="Helper", trust=9, email="helper@example.test", photo_id=photo)
-    listed = good(call("GET", "/contacts?kind=silicon", me))
-    check("contacts: a private picture has a private address", [p["pfp_url"] for p in listed["items"]] == [f"/contacts/photos/{photo}"], listed)
-    shown = good(call("GET", f"/contacts/photos/{photo}", me))
+    listed = good(call("GET", "/v1/contacts?kind=silicon", me))
+    check("contacts: a private picture has a private address", [p["pfp_url"] for p in listed["items"]] == [f"/v1/contacts/photos/{photo}"], listed)
+    shown = good(call("GET", f"/v1/contacts/photos/{photo}", me))
     check("contacts/photos: the picture, for this account only", shown.raw == picture and "private" in shown.headers["Cache-Control"], dict(shown.headers))
-    good(call("POST", "/contacts/connection", friend, {"enabled": True}))
-    refused("contacts/photos: somebody else's", call("GET", f"/contacts/photos/{photo}", friend), NOT_YOURS)
-    refused("contacts/photos: an unknown one", call("GET", f"/contacts/photos/{uuid.uuid4()}", me), 404)
-    check("contacts/photos: an impossible ID", call("GET", "/contacts/photos/nothing", me).status in (400, 404, 422))
-    check("resolve: a saved email", good(call("GET", "/people/resolve?id=helper@example.test", me))["uuid"] == bot["uuid"])
-    suggestions = good(call("GET", "/people", me))
+    good(call("POST", "/v1/contacts/connection", friend, {"enabled": True}))
+    refused("contacts/photos: somebody else's", call("GET", f"/v1/contacts/photos/{photo}", friend), NOT_YOURS)
+    refused("contacts/photos: an unknown one", call("GET", f"/v1/contacts/photos/{uuid.uuid4()}", me), 404)
+    check("contacts/photos: an impossible ID", call("GET", "/v1/contacts/photos/nothing", me).status in (400, 404, 422))
+    check("resolve: a saved email", good(call("GET", "/v1/people/resolve?id=helper@example.test", me))["uuid"] == bot["uuid"])
+    suggestions = good(call("GET", "/v1/people", me))
     check("people: with saved names, highest trust first", [p["display_name"] for p in suggestions["items"]] == ["Helper", "Fern from Design"]
           and suggestions["contacts_status"] == "connected", suggestions)
-    check("people: page limit counts for contacts too", call("GET", "/contacts?limit=0", me).status in INVALID)
+    check("people: page limit counts for contacts too", call("GET", "/v1/contacts?limit=0", me).status in INVALID)
     near("contact", owner=me.uuid, peer=friend.uuid, name="Blocked", blocked=True)
-    check("people: a blocked contact is not suggested", friend.uuid not in ids(good(call("GET", "/people", me))["items"]))
+    check("people: a blocked contact is not suggested", friend.uuid not in ids(good(call("GET", "/v1/people", me))["items"]))
     near("rule", service="contacts", path=".", status=500, times=10)
-    refused("contacts: Contacts is down", call("GET", "/contacts", me), 503, "contacts_unavailable")
-    check("people: works without Contacts", good(call("GET", "/people", me))["contacts_status"] == "unavailable")
+    refused("contacts: Contacts is down", call("GET", "/v1/contacts", me), 503, "contacts_unavailable")
+    check("people: works without Contacts", good(call("GET", "/v1/people", me))["contacts_status"] == "unavailable")
     near("rules", clear=True)
-    good(call("POST", "/contacts/connection", me, {"enabled": False}))
-    check("contacts: disconnected", good(call("GET", "/contacts/connection", me)).json == {"connected": False})
-    refused("contacts: no picture after that", call("GET", f"/contacts/photos/{photo}", me), 403, "contacts_not_connected")
+    good(call("POST", "/v1/contacts/connection", me, {"enabled": False}))
+    check("contacts: disconnected", good(call("GET", "/v1/contacts/connection", me)).json == {"connected": False})
+    refused("contacts: no picture after that", call("GET", f"/v1/contacts/photos/{photo}", me), 403, "contacts_not_connected")
 
 
 def reports():
     person = carbon("rae")
     for title, wrong in (("no message", {}), ("an empty message", {"message": ""}), ("a message of 20,001 characters", {"message": "m" * 20001}),
                          ("a wrong type", {"message": 5}), ("a link of 2,049 characters", {"message": "x", "pr": "p" * 2049})):
-        refused(f"reports: {title}", call("POST", "/reports", person, wrong), INVALID)
-    refused("reports: no key", call("POST", "/reports", person, {"message": "x"}, key=None), 400)
+        refused(f"reports: {title}", call("POST", "/v1/reports", person, wrong), INVALID)
+    refused("reports: no key", call("POST", "/v1/reports", person, {"message": "x"}, key=None), 400)
     last, text = near("delivered")["last"], f"The page stays empty {secrets.token_hex(4)}"
-    first = same_key("reports", lambda key, copy, changed: call("POST", "/reports", person, {"message": text + "!" * changed, "pr": "https://example.test/pr/1"}, key, copy), True)
+    first = same_key("reports", lambda key, copy, changed: call("POST", "/v1/reports", person, {"message": text + "!" * changed, "pr": "https://example.test/pr/1"}, key, copy), True)
     check("reports: queued", first["queued"] is True and first["report_id"], first)
 
     def mails():
@@ -942,7 +947,7 @@ def reports():
 def live_views():
     org = Org("clover")
     member, mate = org.join("max"), org.join("nia")
-    path = f"/orgs/{org.id}/events"
+    path = f"/v1/orgs/{org.id}/events"
     refused("GET events: the owner of another organization", Live(org.id, nobody_else.stranger).answer, NOT_YOURS)
     refused("GET events: an unknown organization", Live(unique("none"), member).answer, 404)
     view = Live(org.id, member, copy=0)
@@ -964,7 +969,7 @@ def live_views():
 
     tickets = f"{path}/tickets"
     refused("POST tickets: the owner of another organization", call("POST", tickets, nobody_else.stranger, {}), NOT_YOURS)
-    refused("POST tickets: an unknown organization", call("POST", f"/orgs/{unique('none')}/events/tickets", member, {}), 404)
+    refused("POST tickets: an unknown organization", call("POST", f"/v1/orgs/{unique('none')}/events/tickets", member, {}), 404)
 
     def ticket():
         address = good(call("POST", tickets, member, {}), 201)["url"]
@@ -998,7 +1003,7 @@ def other_apps():
     member, mate = org.join("kim"), org.join("jo")
     team, hidden = org.team("shop"), org.team("vault")
     org.do(org.owner, "team_member_add", team=team, member=member.uuid)
-    app, root = "briefcase", "/integrations/briefcase"
+    app, root = "briefcase", "/v1/integrations/briefcase"
     owner, normal = app_session(org.owner, app), app_session(member, app)
     stranger = app_session(nobody_else.stranger, app)
     one, policy = f"{root}/orgs/{org.id}", {"grants": [{"subject": {"type": "team", "id": team}, "permissions": ["read"]}], "audience": {}}
@@ -1070,23 +1075,23 @@ def other_apps():
 
     org.do(org.owner, "publishing_policy_update", publishing_policy={"grants": [
         {"subject": {"type": "account", "id": member.uuid}, "resources": ["apps"], "permissions": ["create", "publish"]}]})
-    mine = good(call("GET", "/integrations/silicon-apps/publishing", app_session(member, "silicon-apps")))["organizations"]
+    mine = good(call("GET", "/v1/integrations/silicon-apps/publishing", app_session(member, "silicon-apps")))["organizations"]
     check("publishing: what this member may do", [sorted(o["permissions"]["apps"]) for o in mine] == [["create", "publish"]] and mine[0]["permissions"]["cells"] == [], mine)
     secret = near("state")["app_secrets"]
 
     def service(name, password, uid=member.uuid, path_app=None):
         basic = base64.b64encode(f"{name}:{password}".encode()).decode()
-        return call("GET", f"/integrations/{path_app or name}/publishing/accounts/{uid}", headers={"Authorization": f"Basic {basic}"})
+        return call("GET", f"/v1/integrations/{path_app or name}/publishing/accounts/{uid}", headers={"Authorization": f"Basic {basic}"})
     found = good(service("silicon-apps", secret["silicon-apps"]))
     check("publishing/accounts: a platform service rechecks a member", [sorted(o["permissions"]["apps"]) for o in found["organizations"]] == [["create", "publish"]], found)
     check("publishing/accounts: only its own kind", list(found["organizations"][0]["permissions"]) == ["apps"], found)
-    path = "/integrations/silicon-apps/publishing/accounts/"
+    path = "/v1/integrations/silicon-apps/publishing/accounts/"
     refused("publishing/accounts: without sign-in", call("GET", path + member.uuid), (401, 403))
     refused("publishing/accounts: an impossible ID", service("silicon-apps", secret["silicon-apps"], uid="nobody"), (400, 403, 404, 422))
     refused("publishing/accounts: a wrong secret", service("silicon-apps", "wrong"), (401, 403))
     refused("publishing/accounts: another app", service("briefcase", secret["briefcase"]), (401, 403))
     refused("publishing/accounts: a service under another name", service("silicon-cells", secret["silicon-cells"], path_app="silicon-apps"), (401, 403))
-    refused("publishing/accounts: a person's session", call("GET", f"/integrations/silicon-apps/publishing/accounts/{member.uuid}", app_session(org.owner, "silicon-apps")), (401, 403))
+    refused("publishing/accounts: a person's session", call("GET", f"/v1/integrations/silicon-apps/publishing/accounts/{member.uuid}", app_session(org.owner, "silicon-apps")), (401, 403))
     org.do(org.owner, "member_remove", member=member.uuid)
     check("publishing/accounts: a removed member has nothing", good(service("silicon-apps", secret["silicon-apps"]))["organizations"] == [])
 
@@ -1101,7 +1106,7 @@ def losing_access():
     org = Org("reed")
     people = {what: org.join(what) for what in ("removed", "logout", "revoked", "closed", "excluded")}
     stay = org.join("stays")
-    path, me = f"/orgs/{org.id}", "/integrations/briefcase"
+    path, me = f"/v1/orgs/{org.id}", "/v1/integrations/briefcase"
     views = {what: [Live(org.id, person, copy=c) for c in range(len(COPIES))] for what, person in {**people, "stays": stay}.items()}
     check("every live view is open", all(v.wait("ready") for pair in views.values() for v in pair))
     app = {what: app_session(person, "briefcase") for what, person in people.items()}
@@ -1113,7 +1118,7 @@ def losing_access():
     for title, answers in (("Organizations", on_every_copy("GET", path, people["removed"])), ("another app", on_every_copy("GET", f"{me}/orgs/{org.id}", app["removed"]))):
         check(f"a removed member: the very next request on both copies is refused, in {title}", all(a.status in (401, 403, 404) for a in answers), answers)
     started["logout"] = time.time()
-    good(call("POST", "/auth/logout", people["logout"], {}))
+    good(call("POST", "/v1/auth/logout", people["logout"], {}))
     check("signed out: the very next request on both copies is refused", all(a.status == 401 for a in on_every_copy("GET", path, people["logout"])))
     started["revoked"] = time.time()
     second_session = sign_in(people["revoked"].uuid)
@@ -1157,7 +1162,7 @@ def revoke_at_accounts(token):
     """Signing out somewhere else: Accounts ends the session, Organizations is not asked."""
     basic = base64.b64encode(f"{APP}:{near('state')['app_secrets'][APP]}".encode()).decode()
     connection = http.client.HTTPConnection(lib.NEIGHBOURS, 9000, timeout=10)
-    connection.request("POST", "/oauth/revoke", urllib.parse.urlencode({"token": token}),
+    connection.request("POST", "/v1/oauth/revoke", urllib.parse.urlencode({"token": token}),
                        {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"})
     assert connection.getresponse().status == 200
 
@@ -1179,11 +1184,11 @@ def privacy():
     check("a member sees owners, itself and its teams", {a.uuid, member.uuid, mate.uuid} <= set(ids(view["members"])) and shared in ids(view["teams"], "id"))
     check("but no other members, teams or invitations", far.uuid not in seen and lead_team not in seen and "secret" not in seen, view)
     check("nor another member's app settings", next(m for m in view["members"] if m["uuid"] == mate.uuid)["settings"].get("extra_apps", []) == [])
-    check("nobody's email", "@example.test" not in seen + str(good(call("GET", f"/people?org={org.id}&scope=members", member)).json)
+    check("nobody's email", "@example.test" not in seen + str(good(call("GET", f"/v1/people?org={org.id}&scope=members", member)).json)
           and "@example.test" not in str([m for m in org.view(a)["members"]]))
-    listed = good(call("GET", f"/people?org={org.id}&scope=members", member))
+    listed = good(call("GET", f"/v1/people?org={org.id}&scope=members", member))
     check("the people search shows no more than the organization", set(ids(listed["items"])) == set(ids(view["members"])), listed)
-    outside = call("GET", f"/orgs/{org.id}", nobody_else.stranger)
+    outside = call("GET", f"/v1/orgs/{org.id}", nobody_else.stranger)
     check("a refusal tells an outsider nothing about the organization", "Thyme" not in str(outside.json) and a.uuid not in str(outside.json), outside)
 
     # An open vote about an owner. This owner must not learn of it.
@@ -1196,8 +1201,8 @@ def privacy():
 
     def reads(who, inside, copy):
         """All that somebody reads of this organization: its data, here and in another app, and each page of the log."""
-        pages = {q: good(call("GET", f"/orgs/{org.id}/logs?{q}", who, copy=copy)).raw for q in queries}
-        return {**pages, "org": org.view(who, copy=copy), "app": good(call("GET", f"/integrations/briefcase/orgs/{org.id}", inside, copy=copy)).json}
+        pages = {q: good(call("GET", f"/v1/orgs/{org.id}/logs?{q}", who, copy=copy)).raw for q in queries}
+        return {**pages, "org": org.view(who, copy=copy), "app": good(call("GET", f"/v1/integrations/briefcase/orgs/{org.id}", inside, copy=copy)).json}
 
     def same(name):
         entries = before["logs"]
@@ -1218,19 +1223,19 @@ def privacy():
     vote = org.do(a, "vote_start", member=target.uuid, also_remove=True)["vote"]
     check("the voters get a hint", witness.wait("refresh", 10, started))
     same("after its start")
-    newest = good(call("GET", f"/orgs/{org.id}/logs?order=desc&limit=1", b))
+    newest = good(call("GET", f"/v1/orgs/{org.id}/logs?order=desc&limit=1", b))
     check("open vote: the other owners read it in the log", ids(newest["events"], "kind") == ["vote.started"] and vote in str(org.view(b)["votes"]), newest)
     for copy in range(len(COPIES)):
         now = org.view(target, copy=copy)
         check(f"open vote, copy {copy + 1}: not in the organization", vote not in str(now) and now["votes"] == before["org"]["votes"])
-        page = good(call("GET", f"/orgs/{org.id}/logs", target, copy=copy))
+        page = good(call("GET", f"/v1/orgs/{org.id}/logs", target, copy=copy))
         check(f"open vote, copy {copy + 1}: not in the log", vote not in str(page.json) and "vote.started" not in ids(page["events"], "kind"))
-        export = good(call("GET", f"/orgs/{org.id}/logs?format=csv", target, copy=copy))
+        export = good(call("GET", f"/v1/orgs/{org.id}/logs?format=csv", target, copy=copy))
         check(f"open vote, copy {copy + 1}: not in the exported log", vote not in export.raw.decode() and "vote." not in export.raw.decode())
-        inside = good(call("GET", f"/integrations/briefcase/orgs/{org.id}", app, copy=copy))
+        inside = good(call("GET", f"/v1/integrations/briefcase/orgs/{org.id}", app, copy=copy))
         check(f"open vote, copy {copy + 1}: not in other apps", vote not in str(inside.json) and inside["votes"] == before["org"]["votes"])
     for title, query in (("by kind", "kind=vote"), ("by member", f"member={a.uuid}"), ("newest first", "order=desc")):
-        check(f"open vote: not in the log {title}", vote not in str(good(call("GET", f"/orgs/{org.id}/logs?{query}", target)).json))
+        check(f"open vote: not in the log {title}", vote not in str(good(call("GET", f"/v1/orgs/{org.id}/logs?{query}", target)).json))
     for title, fields in (("vote_cast", {"yes": False}), ("vote_cancel", {})):
         real, made_up = org.act(target, title, vote=vote, **fields), org.act(target, title, vote=str(uuid.uuid4()), **fields)
         check(f"open vote: {title} answers the target as if there were none", real.status == 404 and real.json == made_up.json, (real, made_up))
@@ -1294,7 +1299,7 @@ def queue():
     time.sleep(3)
     check("a notification for somebody who never opened Organizations: the mail goes out once, Ting waits",
           [p["by"] for p in sent(early)] == ["mail"] and row("notification")["status"] == "pending", (sent(early), row("notification")))
-    good(call("GET", f"/orgs/{org.id}", member))
+    good(call("GET", f"/v1/orgs/{org.id}", member))
     until(lambda: len(sent(early)) > 1, 20)
     time.sleep(3)
     check("and Ting gets it, once, when the person opens it", sorted(p["by"] for p in sent(early)) == ["mail", "ting"], [(p["by"], p["key"]) for p in sent(early)])
@@ -1304,10 +1309,10 @@ def queue():
     check("a mail that Accounts refuses at first: it was tried again later", int(now["attempts"]) >= 1, now)
     near("rule", service="accounts", path="/mail$", lose=True, times=1)
     outcome("a mail whose answer is lost", change)
-    near("rule", service="ting", path="/tings$", status=500, times=4)
+    near("rule", service="ting", path="/v1/tings$", status=500, times=4)
     now = outcome("Ting fails at first", change)
     check("Ting fails at first: it was tried again later", int(now["attempts"]) >= 1, now)
-    near("rule", service="ting", path="/tings$", lose=True, times=1)
+    near("rule", service="ting", path="/v1/tings$", lose=True, times=1)
     outcome("Ting's answer is lost", change)
     near("rule", service="accounts", path="/mail$", delay=5, times=1)
     outcome("Accounts takes 5 seconds, while the other copy looks for work", change)
@@ -1339,14 +1344,14 @@ def busy():
     def read():
         while running[0]:
             begin = time.time()
-            statuses = [call("GET", p, w, copy=0).status for p, w in ((f"/orgs/{org.id}", org.owner), ("/readyz", None))]
+            statuses = [call("GET", p, w, copy=0).status for p, w in ((f"/v1/orgs/{org.id}", org.owner), ("/readyz", None))]
             reads.append((round(time.time() - begin, 2), statuses))
             time.sleep(0.1)
     reader = threading.Thread(target=read)
     reader.start()
     bodies = [{"org_id": unique("many"), "name": "Many", "handle": "many"} for _ in founders]
     keys, started = [str(uuid.uuid4()) for _ in founders], time.time()
-    answers = at_once(10, lambda i: call("POST", "/orgs", founders[i], bodies[i], keys[i], copy=0))
+    answers = at_once(10, lambda i: call("POST", "/v1/orgs", founders[i], bodies[i], keys[i], copy=0))
     took = time.time() - started
     running[0] = False
     reader.join()
@@ -1354,7 +1359,7 @@ def busy():
     print(f"        {[s for s, _ in states]} after {took:.0f} s, slowest read {max(r[0] for r in reads):.2f} s")
     check("ten changes at once on one copy: each is done, or told to come back", set(states) <= {(200, None), (503, "server_busy")}, states)
     check("the copy stays ready and answers readers meanwhile", all(s == [200, 200] for _, s in reads) and max(r[0] for r in reads) < 3, reads[:5])
-    again = [call("POST", "/orgs", founders[i], bodies[i], keys[i]) for i in range(10)]
+    again = [call("POST", "/v1/orgs", founders[i], bodies[i], keys[i]) for i in range(10)]
     check("after coming back with the same key every one is done once", [a.status for a in again] == [200] * 10
           and all(len([x for x in near("state")["accounts"].values() if x["org_id"] == b["org_id"]]) == 1 for b in bodies), again)
 

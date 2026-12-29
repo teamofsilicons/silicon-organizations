@@ -36,7 +36,7 @@ const recipient = {
   kind: "carbon",
   account_name: "Robin",
   display_name: "Robin from Design",
-  pfp_url: "/contacts/photos/00000000-0000-4000-8000-000000000003",
+  pfp_url: "/v1/contacts/photos/00000000-0000-4000-8000-000000000003",
   account_pfp_url: null,
   trust: 3,
   sent: 2,
@@ -95,9 +95,9 @@ async function main() {
   const page = await context.newPage();
   const actions: Record<string, unknown>[] = [];
   try {
-    await page.route("**/api/orgs/**", async (route) => {
+    await page.route("**/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(
-        "/api/orgs",
+        "/v1",
         "",
       );
       // These fixtures have no live updates.
@@ -131,7 +131,7 @@ async function main() {
                 },
               },
         );
-      } else if (path === recipient.pfp_url) {
+      } else if (path === recipient.pfp_url.slice("/v1".length)) {
         await route.fulfill({
           contentType: "image/png",
           body: Buffer.from(
@@ -249,12 +249,12 @@ async function main() {
     await invitee.press("Enter");
     assert.equal(await invitee.inputValue(), recipient.id);
     const privatePhoto = dialog.locator(
-      'img[src*="/api/orgs/contacts/photos/"]',
+      'img[src*="/v1/contacts/photos/"]',
     );
     await privatePhoto.waitFor();
     await page.waitForFunction(() => {
       const img = document.querySelector<HTMLImageElement>(
-        '[role="dialog"] img[src*="/api/orgs/contacts/photos/"]',
+        '[role="dialog"] img[src*="/v1/contacts/photos/"]',
       );
       return Boolean(img?.naturalWidth);
     });

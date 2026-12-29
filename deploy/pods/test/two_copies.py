@@ -21,10 +21,10 @@ TITLES = {"start": "The container: read-only, not root, 128 MB, only its own add
 
 
 def reads_of_events(seconds):
-    """How often Accounts is asked for its event list, per minute."""
+    """How often Accounts is asked for its event list, per minute. Only an older image does that: they are pushed."""
     last = near("received")["last"]
     time.sleep(seconds)
-    return len(received("accounts", "/internal/organizations/events", last)) * 60 / seconds
+    return len(received("accounts", "/v1/internal/organizations/events", last)) * 60 / seconds
 
 
 def alone():
@@ -41,13 +41,13 @@ def point_1():
     founder = carbon("founder")
     account = near("account", kind="carbon", name=unique("signs-in"))
     person = sign_in(account["uuid"], copy=one)
-    check("a sign-in through copy 1 counts on copy 2", call("GET", "/me", person, copy=two).status == 200)
+    check("a sign-in through copy 1 counts on copy 2", call("GET", "/v1/me", person, copy=two).status == 200)
     wrong, slowest = [], 0
     org = Org("both", founder)
     for turn in range(25):
         writes, reads = turn % 2, (turn + 1) % 2
         name = f"Name {turn}"
-        good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": name}, copy=writes))
+        good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": name}, copy=writes))
         begin = time.time()
         read = org.view(org.owner, copy=reads)["org"]["name"]
         slowest = max(slowest, time.time() - begin)
@@ -55,16 +55,16 @@ def point_1():
             wrong.append((turn, read))
     check(f"25 changes, each read at once from the other copy (slowest read {slowest * 1000:.0f} ms)", not wrong, wrong)
     logo = good(upload(org.owner, png(64, 64), copy=one))
-    check("a picture uploaded to copy 1 is served by copy 2", call("GET", f"/logos/{logo['id']}", copy=two).raw.startswith(b"\x89PNG"))
-    good(call("PATCH", f"/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}, copy=two))
+    check("a picture uploaded to copy 1 is served by copy 2", call("GET", f"/v1/logos/{logo['id']}", copy=two).raw.startswith(b"\x89PNG"))
+    good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"logo_id": logo["id"]}, copy=two))
     key = str(uuid.uuid4())
     first = org.act(org.owner, "team_create", key=key, copy=one, name="Once")
     check("the same key on both copies does it once", org.act(org.owner, "team_create", key=key, copy=two, name="Once").json == first.json)
     names = at_once(20, lambda i: org.act(org.owner, "team_create", copy=i % 2, name=f"Team {i}"))
     teams = org.view(org.owner, copy=one)["teams"]
     check("20 teams made at the same moment through both copies are all there", [getattr(a, "status", a) for a in names] == [200] * 20 and len(teams) == 21, [getattr(a, "status", a) for a in names])
-    good(call("POST", "/auth/logout", person, {}, copy=two))
-    check("signed out through copy 2, copy 1 refuses at once", call("GET", "/me", person, copy=one).status == 401)
+    good(call("POST", "/v1/auth/logout", person, {}, copy=two))
+    check("signed out through copy 2, copy 1 refuses at once", call("GET", "/v1/me", person, copy=one).status == 401)
     print(f"  ({time.time() - started:.1f} s)")
     keep(org=org, logo=logo["id"], key=key, first=first.json)
 
@@ -78,7 +78,7 @@ def point_2():
     delays = []
     for turn in range(6):
         started = time.time()
-        good(call("PATCH", f"/orgs/{org.id}", org.owner, {"name": f"Seen {turn}"}, copy=1 - turn % 2))
+        good(call("PATCH", f"/v1/orgs/{org.id}", org.owner, {"name": f"Seen {turn}"}, copy=1 - turn % 2))
         for view in views:
             hint = view.wait("refresh", 10, started)
             delays.append(hint[2] - started if hint else None)
@@ -95,7 +95,7 @@ def point_3():
     state, db = kept(), Database(DATABASE)
     org, last = state["org"], near("delivered")["last"]
     rate = reads_of_events(30)
-    check(f"two copies ask Accounts for events not more often: {rate:.0f} a minute, one copy {state['rate']:.0f}", 0 < rate <= state["rate"] * 1.15 + 2)
+    check(f"two copies ask Accounts for events not more often: {rate:.0f} a minute, one copy {state['rate']:.0f}", rate <= state["rate"] * 1.15 + 2)
     names, started, call_number = [unique("mail") for _ in range(30)], time.time(), near("received")["last"]
     near("rule", service="accounts", path="/mail$", status=503, times=9)
     near("rule", service="accounts", path="/mail$", lose=True, times=2)
@@ -169,7 +169,7 @@ class Steady:
             connection = connections.pop(copy, None) or http.client.HTTPConnection(COPIES[copy], timeout=60)
             writes = turn % 5 == 0
             body = json.dumps({"action": "member_update", "member": self.member.uuid, "settings": {"extra_apps": ["write"] if turn % 2 else []}}) if writes else None
-            path = f"/orgs/{self.org.id}" + ("/actions" if writes else "")
+            path = f"/v1/orgs/{self.org.id}" + ("/actions" if writes else "")
             headers = {"Authorization": f"Bearer {self.org.owner.token}", "Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}
             begin = time.time()
             try:
@@ -242,10 +242,12 @@ def ended(code, seconds):
 
 
 def killed():
-    """The host kills the copy that is asking Accounts for events. Which one it is stands in /tmp/holder."""
+    """The host kills the copy that receives Accounts' events, between saving one and acknowledging it. Which
+    one it is stands in /tmp/holder."""
     state = kept()
     org, member = state["org"], state["member"]
-    near("rule", service="accounts", path="/organizations/events$", delay=60)
+    near("rules", clear=True)  # those of before, so that the first one is this
+    near("rule", service="accounts", path="/events/ack$", delay=60)
     near("event", uuid=member.uuid, kind="account.photo")
     source = until(lambda: near("rules")["sources"][0], 30)
     addresses = [socket.gethostbyname(copy.split(":")[0]) for copy in COPIES]
@@ -254,11 +256,15 @@ def killed():
     Path("/tmp/holder").write_text(str(holder + 1))
     left = 1 - holder
 
-    def taken_over():
-        return len([e for e in org.logs(org.owner, copy=left) if e["kind"] == "account.photo"]) == 2
-    found = until(taken_over, 70, 1)
+    def photos():
+        return len([e for e in org.logs(org.owner, copy=left) if e["kind"] == "account.photo"])
+    time.sleep(1)
+    near("event", uuid=member.uuid, kind="account.photo")
+    until(lambda: photos() == 3, 80, 1)
     took = time.time() - started
-    check(f"copy {holder + 1} is killed while it reads Accounts' events: the other takes over after {took:.0f} s", found and took <= 50, took)
+    check(f"copy {holder + 1} is killed while it takes Accounts' events: the other takes over after {took:.0f} s", photos() == 3 and took <= 65, (photos(), took))
+    time.sleep(5)
+    check("and each event is in the log once", photos() == 3, photos())
     near("rules", clear=True)
     good(org.act(org.owner, "update", copy=left, name="After the kill"))
     check("the other copy goes on working", org.view(org.owner, copy=left)["org"]["name"] == "After the kill")
@@ -294,8 +300,8 @@ def point_5():
     for copy in range(len(COPIES)):
         view = org.view(org.owner, copy=copy)
         check(f"copy {copy + 1}: the organization, its teams and people", view["org"]["name"] == "While stopping" and len(view["teams"]) == 21 and len(view["members"]) >= 2, view["org"])
-        check(f"copy {copy + 1}: the sign-in from before", call("GET", "/me", member, copy=copy).status == 200)
-        check(f"copy {copy + 1}: the picture", call("GET", f"/logos/{state['logo']}", copy=copy).raw.startswith(b"\x89PNG"))
+        check(f"copy {copy + 1}: the sign-in from before", call("GET", "/v1/me", member, copy=copy).status == 200)
+        check(f"copy {copy + 1}: the picture", call("GET", f"/v1/logos/{state['logo']}", copy=copy).raw.startswith(b"\x89PNG"))
         replay = org.act(org.owner, "team_create", key=state["key"], copy=copy, name="Once")
         check(f"copy {copy + 1}: the old key still knows its answer", replay.status == 200 and replay["team"] == state["first"]["team"], replay)
         view = Live(org.id, member, copy=copy)
@@ -312,7 +318,7 @@ def point_5():
     until(lambda: db.one("SELECT status FROM outbox WHERE kind='projection' AND org_id=?", org.id) == "sent", 20)
     time.sleep(3)
     told = [(c["status"], c["replayed"]) for c in received("accounts", f"/organizations/{org.id}", last) if c["method"] == "PUT" and c["path"].endswith(org.id)]
-    check("and Accounts takes it", told == [(200, False)] and near("state")["projections"][org.id]["logo_url"] == f"{lib.BACKEND}/logos/{state['logo']}", told)
+    check("and Accounts takes it", told == [(200, False)] and near("state")["projections"][org.id]["logo_url"] == f"{lib.BACKEND}/v1/logos/{state['logo']}", told)
     keys = [(d["by"], d["key"]) for d in near("delivered")["items"] if d["key"]]
     check(f"over the whole test none of {len(keys)} messages was sent twice", len(keys) == len(set(keys)))
 
