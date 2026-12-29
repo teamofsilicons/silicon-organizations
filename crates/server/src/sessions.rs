@@ -10,9 +10,12 @@ use axum::{
     response::Redirect,
 };
 use silicon_accounts_client::types::TokenResponse;
+use subtle::ConstantTimeEq;
 
 /// How long a browser has to finish a sign-in it started.
 const SIGN_IN_SECONDS: i64 = 600;
+/// How many open sign-ins a browser keeps at once, one per tab.
+const MAX_SIGN_IN_COOKIES: usize = 3;
 /// Accounts ends every sign-in after 900 days.
 const LONGEST_SECONDS: i64 = 900 * 24 * 3600;
 /// Tells the site that this browser is signed in, so that it knows which page to send. It proves
@@ -120,23 +123,36 @@ fn session_name(app: &App) -> &'static str {
         "so_session"
     }
 }
-fn flow_name(app: &App) -> &'static str {
+fn flow_prefix(app: &App) -> &'static str {
     if secure(app) {
-        "__Host-so_signin"
+        "__Host-so_signin_"
     } else {
-        "so_signin"
+        "so_signin_"
     }
 }
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+/// Each sign-in attempt has its own cookie, so two tabs do not disturb each other.
+fn flow_name(app: &App, state_hash: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut name = String::from(flow_prefix(app));
+    for byte in &state_hash[..8] {
+        let _ = write!(&mut name, "{byte:02x}");
+    }
+    name
+}
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .find_map(|part| {
+        .filter_map(|part| {
             let (key, value) = part.trim().split_once('=')?;
-            (key == name && !value.is_empty()).then(|| value.to_owned())
+            let (key, value) = (key.trim(), value.trim());
+            (!key.is_empty() && !value.is_empty()).then_some((key, value))
         })
+}
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    cookies(headers).find_map(|(key, value)| (key == name).then(|| value.to_owned()))
 }
 fn set_cookie(app: &App, response: &mut Response, name: &str, value: &str, seconds: i64) {
     let secure = if secure(app) { "; Secure" } else { "" };
@@ -247,24 +263,36 @@ fn to_save(app: &App, tokens: &TokenResponse) -> ApiResult<(String, i64, i64)> {
     };
     Ok((sealed, access_until, until))
 }
-/// Saves a new sign-in and gives the browser its cookies.
-async fn begin(app: &App, tokens: &TokenResponse, response: &mut Response) -> ApiResult<()> {
+/// Saves a new sign-in inside `tx` and gives the browser its cookies.
+async fn begin_in(
+    app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tokens: &TokenResponse,
+    response: &mut Response,
+) -> ApiResult<()> {
     let id = random();
     let (sealed, access_until, until) = to_save(app, tokens)?;
     sqlx::query("DELETE FROM browser_sessions WHERE expires_at<=$1")
         .bind(now())
-        .execute(&app.db)
+        .execute(&mut **tx)
         .await?;
     sqlx::query("INSERT INTO browser_sessions(digest,token_cipher,access_expires_at,expires_at) VALUES($1,$2,$3,$4)")
         .bind(digest(&id))
         .bind(sealed)
         .bind(access_until)
         .bind(until)
-        .execute(&app.db)
+        .execute(&mut **tx)
         .await?;
     let seconds = until - now();
     set_cookie(app, response, session_name(app), &id, seconds);
     set_cookie(app, response, HINT, "1", seconds);
+    Ok(())
+}
+/// Saves a new sign-in and gives the browser its cookies.
+async fn begin(app: &App, tokens: &TokenResponse, response: &mut Response) -> ApiResult<()> {
+    let mut tx = app.db.begin().await?;
+    begin_in(app, &mut tx, tokens, response).await?;
+    tx.commit().await?;
     Ok(())
 }
 async fn end(app: &App, id: &str) -> ApiResult<()> {
@@ -365,16 +393,19 @@ fn is_final(code: &str) -> bool {
     )
 }
 
+fn safe_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && path.len() <= 2_000
+        && !path.contains(|c: char| c == '\\' || c.is_control())
+}
 /// An address on our site, and never on another one.
 fn page_address(app: &App, path: &str) -> String {
     let home = format!("{}/", app.config.public_url);
     let Ok(site) = reqwest::Url::parse(&home) else {
         return home;
     };
-    if !path.starts_with('/')
-        || path.starts_with("//")
-        || path.contains(|c: char| c == '\\' || c.is_ascii_control())
-    {
+    if !safe_path(path) {
         return home;
     }
     match site.join(path) {
@@ -394,11 +425,39 @@ fn page_callback(app: &App) -> String {
     format!("{}/auth/callback", app.config.public_url)
 }
 
-async fn start(State(app): State<App>, Query(query): Query<Fields>) -> ApiResult<Response> {
+async fn start(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<Fields>,
+) -> ApiResult<Response> {
     let Ok(accounts) = accounts_pages(&app).await else {
         return Ok(to_page(&app, "/?signin=unavailable"));
     };
-    let (state, verifier) = (random(), random());
+    // `browser` proves at the end that it is the same browser; it never stands in an address.
+    let (state, verifier, browser) = (random(), random(), random());
+    let state_hash = digest(&state);
+    let browser_hash = digest(&browser);
+    let return_to = query
+        .get("return_to")
+        .map(String::as_str)
+        .filter(|path| safe_path(path))
+        .unwrap_or("/");
+    let expires_at = now() + SIGN_IN_SECONDS;
+    sqlx::query("DELETE FROM browser_sign_ins WHERE expires_at<=$1")
+        .bind(now())
+        .execute(&app.db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO browser_sign_ins(state_hash,browser_hash,verifier_cipher,return_to,expires_at) \
+         VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(&state_hash)
+    .bind(&browser_hash)
+    .bind(app.seal(&json!({"verifier": verifier}))?)
+    .bind(return_to)
+    .bind(expires_at)
+    .execute(&app.db)
+    .await?;
     let callback = page_callback(&app);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
     let mut parameters = vec![
@@ -413,14 +472,73 @@ async fn start(State(app): State<App>, Query(query): Query<Fields>) -> ApiResult
         parameters.push(("prompt", "login"));
     }
     let mut response = with_query(format!("{accounts}/authorize"), &parameters)?;
-    let flow = app.seal(&json!({
-        "state":state,
-        "verifier":verifier,
-        "return_to":query.get("return_to"),
-        "until":now()+SIGN_IN_SECONDS,
-    }))?;
-    set_cookie(&app, &mut response, flow_name(&app), &flow, SIGN_IN_SECONDS);
+    let name = flow_name(&app, &state_hash);
+    set_cookie(&app, &mut response, &name, &browser, SIGN_IN_SECONDS);
+    // Browsers send the oldest cookie first.
+    let prefix = flow_prefix(&app);
+    let waiting: Vec<&str> = cookies(&headers)
+        .map(|(cookie_name, _)| cookie_name)
+        .filter(|cookie_name| {
+            cookie_name.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        })
+        .collect();
+    for oldest in waiting.iter().rev().skip(MAX_SIGN_IN_COOKIES - 1) {
+        set_cookie(&app, &mut response, oldest, "", 0);
+    }
     Ok(response)
+}
+enum Exchange {
+    Tokens(Box<TokenResponse>),
+    Finished,
+    Failed,
+    Unavailable,
+}
+async fn exchange_code(
+    app: &App,
+    state_hash: &[u8],
+    code: &str,
+    verifier: &str,
+) -> ApiResult<Exchange> {
+    let key = format!("browser-code:{:x}", Sha256::digest(code));
+    let callback = page_callback(app);
+    let accounts = app.app();
+    for _ in 0..40 {
+        match accounts
+            .exchange_code_with_key(code, &callback, Some(verifier), &key)
+            .await
+        {
+            Ok(tokens) => return Ok(Exchange::Tokens(Box::new(tokens))),
+            Err(e) if e.is_code("exchange_in_progress") => {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let finished: Option<bool> =
+                    sqlx::query_scalar("SELECT finished FROM browser_sign_ins WHERE state_hash=$1")
+                        .bind(state_hash)
+                        .fetch_optional(&app.db)
+                        .await?;
+                if finished == Some(true) {
+                    return Ok(Exchange::Finished);
+                }
+            }
+            Err(e) => {
+                let finished: Option<bool> =
+                    sqlx::query_scalar("SELECT finished FROM browser_sign_ins WHERE state_hash=$1")
+                        .bind(state_hash)
+                        .fetch_optional(&app.db)
+                        .await?;
+                if finished == Some(true) {
+                    return Ok(Exchange::Finished);
+                }
+                if e.status().is_some_and(|status| status < 500) {
+                    tracing::warn!(code = e.code(), "a browser sign-in failed");
+                    return Ok(Exchange::Failed);
+                }
+                return Ok(Exchange::Unavailable);
+            }
+        }
+    }
+    Ok(Exchange::Unavailable)
 }
 /// Accounts sends the browser to the site, and the site sends it here.
 async fn callback(
@@ -428,40 +546,70 @@ async fn callback(
     headers: HeaderMap,
     Query(query): Query<Fields>,
 ) -> ApiResult<Response> {
-    let flow = cookie(&headers, flow_name(&app)).and_then(|flow| app.unseal(&flow).ok());
-    // Only the browser that started this sign-in may finish it.
-    let Some(flow) = flow.filter(|flow| {
-        flow["state"].is_string()
-            && flow["state"].as_str() == query.get("state").map(String::as_str)
-            && flow["until"].as_i64().is_some_and(|until| until > now())
-    }) else {
+    let Some(state) = query.get("state").filter(|state| !state.is_empty()) else {
         return Ok(to_page(&app, "/?signin=expired"));
     };
-    let mut response = if query.contains_key("error") {
-        to_page(&app, "/?signin=cancelled")
-    } else if let Some(code) = query.get("code") {
-        let key = format!("browser-code:{:x}", Sha256::digest(code));
-        let verifier = Some(field(&flow, "verifier")?);
-        let accounts = app.app();
-        match accounts
-            .exchange_code_with_key(code, &page_callback(&app), verifier, &key)
-            .await
-        {
-            Ok(tokens) => {
-                let mut response = to_page(&app, flow["return_to"].as_str().unwrap_or("/"));
-                begin(&app, &tokens, &mut response).await?;
-                response
-            }
-            Err(e) if e.status().is_some_and(|status| status < 500) => {
-                tracing::warn!(code = e.code(), "a browser sign-in failed");
-                to_page(&app, "/?signin=failed")
-            }
-            Err(_) => to_page(&app, "/?signin=unavailable"),
-        }
-    } else {
-        to_page(&app, "/?signin=missing")
+    let state_hash = digest(state);
+    let row = sqlx::query(
+        "SELECT browser_hash,verifier_cipher,return_to,finished \
+         FROM browser_sign_ins WHERE state_hash=$1 AND expires_at>$2",
+    )
+    .bind(&state_hash)
+    .bind(now())
+    .fetch_optional(&app.db)
+    .await?;
+    let Some(row) = row else {
+        return Ok(to_page(&app, "/?signin=expired"));
     };
-    set_cookie(&app, &mut response, flow_name(&app), "", 0);
+    // Only the browser that started this sign-in may finish it.
+    let name = flow_name(&app, &state_hash);
+    let Some(browser) = cookie(&headers, &name) else {
+        return Ok(to_page(&app, "/?signin=expired"));
+    };
+    let expected: Vec<u8> = row.get("browser_hash");
+    if !bool::from(digest(&browser).as_slice().ct_eq(expected.as_slice())) {
+        return Ok(to_page(&app, "/?signin=expired"));
+    }
+    let return_to: String = row.get("return_to");
+    // Reloaded or opened twice: go to the page with whatever session this browser already has.
+    if row.get::<bool, _>("finished") {
+        return Ok(to_page(&app, &return_to));
+    }
+    if query.contains_key("error") {
+        let mut response = to_page(&app, "/?signin=cancelled");
+        set_cookie(&app, &mut response, &name, "", 0);
+        return Ok(response);
+    }
+    let Some(code) = query.get("code").filter(|code| !code.is_empty()) else {
+        return Ok(to_page(&app, "/?signin=missing"));
+    };
+    let verifier_cipher: String = row.get("verifier_cipher");
+    let Ok(saved) = app.unseal(&verifier_cipher) else {
+        return Ok(to_page(&app, "/?signin=expired"));
+    };
+    let verifier = field(&saved, "verifier")?;
+    let tokens = match exchange_code(&app, &state_hash, code, verifier).await? {
+        Exchange::Tokens(tokens) => *tokens,
+        Exchange::Finished => return Ok(to_page(&app, &return_to)),
+        Exchange::Failed => return Ok(to_page(&app, "/?signin=failed")),
+        Exchange::Unavailable => return Ok(to_page(&app, "/?signin=unavailable")),
+    };
+    let mut response = to_page(&app, &return_to);
+    let mut tx = app.db.begin().await?;
+    // Only the first request to finish this sign-in saves a session and hands out its cookie.
+    let first = sqlx::query(
+        "UPDATE browser_sign_ins SET finished=true,verifier_cipher='' \
+         WHERE state_hash=$1 AND NOT finished",
+    )
+    .bind(&state_hash)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if first {
+        begin_in(&app, &mut tx, &tokens, &mut response).await?;
+    }
+    tx.commit().await?;
     Ok(response)
 }
 /// Accounts' invitation page sends its proof with a form, to the site or straight here.
@@ -587,5 +735,7 @@ pub async fn answer_invite(
     Ok(response)
 }
 
+#[cfg(test)]
+mod sign_in_tests;
 #[cfg(test)]
 mod tests;

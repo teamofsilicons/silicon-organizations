@@ -2694,6 +2694,7 @@ dependencies = [
  "silicon-ting-client",
  "sqlx",
  "strsim",
+ "subtle",
  "thiserror",
  "tokio",
  "tokio-stream",

@@ -31,8 +31,8 @@ Accounts owns identities and sign-ins. This service never stores a password or c
 
 ### How a browser is signed in
 
-1. The site sends the browser to `GET /v1/session/start`, which sends it on to Accounts. A sealed cookie remembers this one attempt for ten minutes.
-2. Accounts returns the browser to the site's `/auth/callback`, which redirects to `GET /v1/session/callback`. Here the code becomes tokens. They are saved sealed in `browser_sessions`, and the browser gets a random id in the cookie `__Host-so_session`, which no script can read. Only a digest of the id is saved. A second cookie, `so_signed_in`, tells the site which page to draw.
+1. The site sends the browser to `GET /v1/session/start`, which sends it on to Accounts. Each attempt is saved in `browser_sign_ins` for ten minutes with a digest of a random secret held only in that attempt's cookie (`__Host-so_signin_…`, at most three per browser so several tabs work). `return_to` accepts only paths of the site.
+2. Accounts returns the browser to the site's `/auth/callback`, which redirects to `GET /v1/session/callback`. Only the browser with that cookie can finish it, and only once: the first request turns the code into tokens, saves them sealed in `browser_sessions`, clears the verifier, and sets a random id in `__Host-so_session` (kept only as a digest) and `so_signed_in`. A reload or second request only opens the page with no fresh session cookie.
 3. The page calls the ordinary routes with that cookie. `signed_in()` puts the access token of the session into the request, so every other file sees only bearer tokens. A request with an `Authorization` header never looks at the cookie.
 4. An access token in its last minute is renewed first. Whoever has the row locked renews; the others wait for the result, on every copy of the server. The operation key comes from the refresh token, so a renewal whose answer got lost is repeated and not made twice.
 5. `POST /v1/session/sign-out` revokes the sign-in at Accounts and deletes the row. `POST /v1/session/work-invite` takes the form of Accounts' invitation page.
@@ -76,7 +76,7 @@ Every address is listed in [`crates/core/src/endpoints.rs`](../core/src/endpoint
 
 ## Where data is kept
 
-PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, `browser_sessions` holds the sign-ins of our site, and `live_tickets` holds unused tickets for 30 seconds.
+PostgreSQL. The tables are in [`migrations/`](../../migrations), and `organizations-api migrate` applies new ones. `serve` does not start without them. One row in `organizations` holds a whole organization as JSON: members, teams, invitations, votes and rules. `audit_events` is the log, `outbox` holds messages to send, `operations` holds saved answers, `organization_logos` holds the pictures, `browser_sign_ins` holds open and recently finished sign-in attempts, `browser_sessions` holds the sign-ins of our site, and `live_tickets` holds unused tickets for 30 seconds.
 
 ## Things that surprise people
 
