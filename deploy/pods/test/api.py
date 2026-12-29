@@ -73,8 +73,11 @@ def same_key(name, send, change, org=None, equal=True):
     first = good(send(key, 0, False), (200))
     before = work_done(org)
     second = send(key, 1, False)
-    same = second.status == 200 and (not equal or second.json == first.json)
     one, two = first.json, second.json if isinstance(second.json, dict) else {}
+    # The answer shows the organization as it is now. Accounts tells about a changed name or photo too, and that counts up its version.
+    if isinstance(one.get("org"), dict) and isinstance(two.get("org"), dict) and two["org"].get("version", 0) >= one["org"].get("version", 0):
+        two = {**two, "org": {**two["org"], "version": one["org"].get("version")}}
+    same = second.status == 200 and (not equal or two == one)
     differ = {k: (one.get(k, "missing"), two.get(k, "missing")) for k in sorted({*one, *two}) if one.get(k, "missing") != two.get(k, "missing")}
     check(f"{name}: the same key on the other copy gives the same answer", same, f"{second.status}, different: {differ}")
     check(f"{name}: nothing is done twice", work_done(org) == before, f"{before} then {work_done(org)}")

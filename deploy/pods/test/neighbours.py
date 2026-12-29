@@ -134,6 +134,9 @@ def owner_of_email(email):
 def record(account, kind, actor=None, app=None, details=None):
     if not account["org_id"]:
         return
+    # As the real one: it never names a personal account, or one of another organization.
+    if actor and ACCOUNTS.get(actor, {}).get("org_id") != account["org_id"]:
+        actor = None
     EVENTS.append({"cursor": len(EVENTS) + 1, "event_id": str(uuid.uuid4()), "org_id": account["org_id"],
                    "account_uuid": account["uuid"], "actor_id": actor or account["uuid"], "app_id": app, "kind": kind,
                    "details": details or {}, "occurred_at": stamp()})
