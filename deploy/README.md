@@ -32,7 +32,7 @@ AWS serves no pages. The site answers no API calls: its pages call the backend, 
 
 ## The site
 
-The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. Vercel builds the branch `website`. After a push to `main` that changed `web/` or `docs/`, `website.yml` moves that branch.
+The site is the Vercel project with root directory `web/`, including files outside it because the docs pages are built from `../docs`. Vercel builds `main`, and the finished build waits as "Staged" until somebody promotes it: release the server first, then promote.
 
 It needs no secret and no production setting. Set the `SILICON_*_URL` names from `web/README.md` only for a company's own services.
 
