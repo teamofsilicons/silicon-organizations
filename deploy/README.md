@@ -66,7 +66,9 @@ python3 scripts/package-cli.py
 python3 scripts/package-cli.py --target linux-x86_64
 ```
 
-`package-cli.yml`, started by hand, builds Linux x86_64 and ARM64, macOS ARM64 and x86_64, and Windows x86_64, each on its own system. The notes of each release are in [`crates/cli/releases`](../crates/cli/releases), the receipts in [`docs/evidence`](../docs/evidence) (`apps-release-*.json`).
+A new version is part of an ordinary release. Raise the version and write its notes; a push to `staging` then builds and starts every package, and after a merge to `main`, once the backend was watched for 15 minutes, exactly these files are published. [`deploy/packages.toml`](../deploy/packages.toml) says what that is, and [DEPLOYS.md](https://github.com/teamofsilicons/silicon-infrastructure/blob/main/DEPLOYS.md#packages) how it works and what to do when it stops.
+
+`package-cli.yml` builds Linux x86_64 and ARM64, macOS ARM64 and x86_64, and Windows x86_64, each on its own system. It can also be started by hand, to look at packages before that. The notes of each release are in [`crates/cli/releases`](../crates/cli/releases), the receipts in [`docs/evidence`](../docs/evidence) (`apps-release-*.json`).
 
 Silicon Apps needs at least Linux x86_64, Windows x86_64 and macOS ARM64, or a public reason for a missing one. Don't call a target tested because it compiled on another one.
 
